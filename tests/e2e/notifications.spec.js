@@ -152,6 +152,16 @@ function describeMethod(method, testsFn) {
       Object.assign(ctx, { electronApp, userDataDir });
       ctx.mainWindow = await getMainWindow(electronApp);
       expect(ctx.mainWindow).toBeTruthy();
+      // A clean profile loads Outlook, which then redirects to the Microsoft
+      // sign-in page. Evaluating before that redirect lands races it and
+      // fails with "Execution context was destroyed", so wait for sign-in.
+      await ctx.mainWindow.waitForURL(
+        (url) => {
+          try { return new URL(url).hostname === 'login.microsoftonline.com'; }
+          catch { return false; }
+        },
+        { timeout: 30000 }
+      );
       await ctx.mainWindow.waitForLoadState('load', { timeout: 30000 });
     });
 
