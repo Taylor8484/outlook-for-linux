@@ -10,12 +10,12 @@ Development and build commands, run from the repository root:
 |---------|--------------|
 | `npm start` | Run the app in development mode (with `--trace-warnings`) |
 | `npm run lint` | Run ESLint validation (required before commits) |
-| `npm run test:unit` | Run the unit tests |
+| `npm run test:unit` | Run the fast unit suite (`node --test`), required before commits |
 | `npm run test:e2e` | Run the Playwright end-to-end tests |
 | `npm run pack` | Development build without packaging (`electron-builder --dir`) |
 | `npm run dist:linux` | Build Linux packages (AppImage, deb, rpm, tar.gz) |
 | `npm run generate-ipc-docs` | Regenerate the IPC API docs after changing an IPC channel |
-| `npm run generate-config-docs` | Regenerate the configuration reference after changing an option |
+| `npm run generate-config-docs` | Regenerate the configuration reference and `config-schema.json` after editing `app/config/options.js` (CI checks for drift) |
 | `npm run generate-release-info` | Regenerate the release information file |
 
 See [Contributing](development/contributing.md) for the full development workflow.
@@ -33,11 +33,11 @@ Common options and what they control. See the full reference for current types a
 | Option | Purpose |
 |--------|---------|
 | `performance.disableGpu` | Turn GPU/hardware acceleration off. On Wayland the app already disables the GPU by default, so set this to `false` to force it back on; the main lever for blank-window and rendering issues |
-| `notificationMethod` | Choose how notifications are delivered: `web`, `electron`, or `custom` |
+| `notifications.method` | Choose how notifications are delivered: `web`, `electron`, or `custom` |
 | `window.closeOnCross` | Quit the app on window close instead of minimising to tray |
 | `tray.enabled` | Show or hide the system tray icon |
 | `platform.chromeUserAgent` | Override the user agent sent to Outlook and sign-in pages |
-| `proxyServer` | Route traffic through a proxy in `address:port` form |
+| `network.proxyServer` | Route traffic through a proxy in `address:port` form |
 
 For every option, including the ones not listed here, see [Configuration Options](configuration.md).
 

@@ -4,6 +4,8 @@ Provides custom styling capabilities for the Outlook interface.
 
 ## Configuration Options
 
-- **`appearance.cssLocation`**: Path to custom CSS file
+- **`appearance.cssLocation`**: Path to a custom CSS file (deprecated flat name: `customCSSLocation`)
 
-Configuration details: [`../../docs-site/docs/configuration.md`](../../docs-site/docs/configuration.md)
+The file is read and injected into the Outlook page and its frames. These styles do not change Outlook's own dark/light preference; choose that in Outlook's settings.
+
+Configuration details and user instructions: [Custom CSS](../../docs-site/docs/configuration.md#custom-css).

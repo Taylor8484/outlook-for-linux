@@ -15,9 +15,10 @@ defaults:
     shell: bash
 
 # Publishing to the Snap Store needs the SNAPCRAFT_TOKEN secret. Secrets cannot
-# be read in a step `if`, so each job maps it into SNAPCRAFT_STORE_CREDENTIALS
-# and the publish steps check that env var. Without the secret (for example on
-# a fork) the snaps are still built and uploaded as workflow artifacts.
+# be read in a step `if`, so each job sets HAS_SNAP_TOKEN (a true/false flag,
+# never the token) and the publish steps check it. The token itself is set only
+# on the publishing step. Without the secret (for example on a fork) the snaps
+# are still built and uploaded as workflow artifacts.
 
 jobs:
   snap:
@@ -26,7 +27,7 @@ jobs:
       contents: read
 
     env:
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
+      HAS_SNAP_TOKEN: ${{ secrets.SNAPCRAFT_TOKEN != '' }}
       SNAPCRAFT_BUILD_ENVIRONMENT: lxd
 
     steps:
@@ -34,13 +35,13 @@ jobs:
         uses: samuelmeuli/action-snapcraft@d33c176a9b784876d966f80fb1b461808edc0641 # v2.1.1
 
       - name: Install and initialize LXD
-        uses: canonical/setup-lxd@da2ac84e727dc534215fd14cd088b9209d65893b # main
+        uses: canonical/setup-lxd@3eac370ae0706c5cf49daef0f892c58a34c7da57 # main
 
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Node.js and NPM
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -65,79 +66,29 @@ jobs:
           echo "Snap edge version: $(node -p "require('./package.json').version")"
 
       - name: Build and publish to Snap Store
-        if: github.ref == 'refs/heads/develop-outlook' && env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        if: github.ref == 'refs/heads/develop-outlook' && env.HAS_SNAP_TOKEN == 'true'
+        # The store credential is set on this step only, the one that
+        # publishes, so the setup actions and the dependency install above
+        # never see it. Keep in step with snap-release.yml.
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
+
         run: npm run dist:linux:snap -- --publish always
 
       - name: Build without publishing
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
+        if: github.ref != 'refs/heads/develop-outlook' || env.HAS_SNAP_TOKEN != 'true'
         run: npm run dist:linux:snap -- --publish never
 
       - name: Upload snap artifacts
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.ref != 'refs/heads/develop-outlook' || env.HAS_SNAP_TOKEN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
         with:
           name: outlook-for-linux-snap-x64
           path: dist/*.snap
           retention-days: 30
           compression-level: 0
 
-  snap-armv7l:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    env:
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
-      # Note: No LXD - electron-builder handles armv7l cross-compilation directly
-
-    steps:
-      - name: Install Snapcraft
-        uses: samuelmeuli/action-snapcraft@d33c176a9b784876d966f80fb1b461808edc0641 # v2.1.1
-
-      - name: Check out Git repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Node.js and NPM
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-
-      - name: Build
-        # --ignore-scripts blocks arbitrary dependency lifecycle scripts; the
-        # explicit postinstall keeps electron-builder install-app-deps (native
-        # dep rebuild) that packaging needs.
-        run: |
-          npm ci --ignore-scripts
-          npm run postinstall
-
-      - name: Set edge version with commit SHA
-        if: github.ref == 'refs/heads/develop-outlook'
-        run: |
-          SHA=$(git rev-parse --short HEAD)
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.version += '-edge.g${SHA}';
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          echo "Snap edge version: $(node -p "require('./package.json').version")"
-
-      - name: Build and publish to Snap Store
-        if: github.ref == 'refs/heads/develop-outlook' && env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        run: npm run dist:linux:snap:armv7l -- --publish always
-
-      - name: Build without publishing
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        run: npm run dist:linux:snap:armv7l -- --publish never
-
-      - name: Upload snap artifacts
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: outlook-for-linux-snap-armv7l
-          path: dist/*.snap
-          retention-days: 30
-          compression-level: 0
 
   snap-arm64:
     runs-on: ubuntu-24.04-arm
@@ -145,7 +96,7 @@ jobs:
       contents: read
 
     env:
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
+      HAS_SNAP_TOKEN: ${{ secrets.SNAPCRAFT_TOKEN != '' }}
       SNAPCRAFT_BUILD_ENVIRONMENT: lxd
 
     steps:
@@ -154,22 +105,22 @@ jobs:
         # electron-builder's deprecated core22 `snap` target invokes
         # (`snapcraft snap --output`), so the native-arm64 build fails. Pin
         # below 9.0.0 until the snap build migrates to the core24 `snapcraft`
-        # target, which uses `snapcraft pack` (teams-for-linux #2590, #2592).
-        # The amd64 and armv7l jobs pack via app-builder directly and are
-        # unaffected. A first core24 migration (#2758) shipped snaps that
-        # core-dump on launch and was reverted (#2905), restoring this pin.
+        # target, which uses `snapcraft pack` (#2590, #2592). The amd64 job
+        # packs via app-builder directly and is unaffected. A
+        # first core24 migration (#2758) shipped snaps that core-dump on
+        # launch and was reverted (#2905), restoring this pin.
         uses: samuelmeuli/action-snapcraft@d33c176a9b784876d966f80fb1b461808edc0641 # v2.1.1
         with:
           channel: 8.x/stable
 
       - name: Install and initialize LXD
-        uses: canonical/setup-lxd@da2ac84e727dc534215fd14cd088b9209d65893b # main
+        uses: canonical/setup-lxd@3eac370ae0706c5cf49daef0f892c58a34c7da57 # main
 
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Node.js and NPM
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -194,16 +145,21 @@ jobs:
           echo "Snap edge version: $(node -p "require('./package.json').version")"
 
       - name: Build and publish to Snap Store
-        if: github.ref == 'refs/heads/develop-outlook' && env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        if: github.ref == 'refs/heads/develop-outlook' && env.HAS_SNAP_TOKEN == 'true'
+        # Store credential on the publishing step only; see the snap job.
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
+
         run: npm run dist:linux:snap:arm64 -- --publish always
 
       - name: Build without publishing
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
+        if: github.ref != 'refs/heads/develop-outlook' || env.HAS_SNAP_TOKEN != 'true'
         run: npm run dist:linux:snap:arm64 -- --publish never
 
       - name: Upload snap artifacts
-        if: github.ref != 'refs/heads/develop-outlook' || env.SNAPCRAFT_STORE_CREDENTIALS == ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.ref != 'refs/heads/develop-outlook' || env.HAS_SNAP_TOKEN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
         with:
           name: outlook-for-linux-snap-arm64
           path: dist/*.snap

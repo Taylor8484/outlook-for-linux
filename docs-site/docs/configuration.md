@@ -15,7 +15,7 @@ For a complete, always-up-to-date list of every option generated directly from t
 - [Configuration Options Reference](#configuration-options-reference)
   - [Application Core](#application-core)
   - [Window & UI Behavior](#window--ui-behavior)
-  - [Theming & Appearance](#theming--appearance)
+  - [Custom CSS](#custom-css)
   - [Tray Icon](#tray-icon)
   - [Notification System](#notification-system)
   - [Downloads](#downloads)
@@ -41,7 +41,7 @@ For a complete, always-up-to-date list of every option generated directly from t
 
 ### Command Line Example
 ```bash
-outlook-for-linux --partition nopersist
+outlook-for-linux --app.partition nopersist
 ```
 
 ### Basic Config File
@@ -52,9 +52,8 @@ Create a `config.json` file with your desired settings:
   "window": {
     "closeOnCross": true
   },
-  "disableNotifications": false,
-  "appearance": {
-    "cssName": "compactDark"
+  "notifications": {
+    "enabled": true
   }
 }
 ```
@@ -91,16 +90,27 @@ Options are moving from flat top-level names to nested namespaces, following the
 convention in [ADR-025](development/adr/025-config-option-naming-convention.md).
 Both spellings work: pick the nested name for new configuration, and the tables
 below mark each old name as deprecated and point at its replacement. Where you
-set both, the nested name wins.
+set both, the nested name wins. Menu toggles that save a setting, such as the
+notification switches and the app icon, write the nested name and remove the old
+one.
 
-The old names keep working until **2.30.0**, and using one logs a single
-aggregated warning at startup naming every option to move.
+The old names keep working for now and are scheduled for removal in a future release. Using one, in `config.json`, as a
+command-line flag or as an environment variable, shows a single Configuration
+Warning once at startup naming every option to move and where you set it. Tick
+"Don't show this again" to dismiss it; it comes back only if the list changes.
+**Show Updated Config…** (in the tray icon menu, the menu bar under Settings,
+or both, depending on your setup; with `menubar: "auto"` press Alt to show the
+bar) writes a copy of your config with the new names. The Chromium switches `--disable-gpu`, `--proxy-server` and
+`--auth-server-whitelist` stay supported permanently and never raise this
+warning.
 
 :::note
-During this transition the nested names are read from `config.json` only.
-Command-line flags and environment variables keep using the flat name, so
-`--partition nopersist` still works and `--app.partition nopersist` is silently
-ignored. The examples below use whichever spelling actually applies.
+Both spellings also work on the command line and in the environment. Nested
+names use dots on the command line (`--app.partition nopersist`) and double
+underscores in environment variables (`APP__PARTITION=nopersist`). Between
+sources the usual order applies: a command-line flag beats an environment
+variable, which beats `config.json`, whichever spelling each uses; within one
+source the nested name wins.
 :::
 
 ### Application Core
@@ -133,13 +143,11 @@ ignored. The examples below use whichever spelling actually applies.
 | `window.class` | `string` | `null` | Custom value for the WM_CLASS property |
 | `class` | `string` | `null` | Deprecated, use `window.class` |
 
-### Theming & Appearance
+### Custom CSS
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `appearance.cssName` | `string` | `""` | Custom CSS name. Options: "compactDark", "compactLight", "tweaks", "condensedDark", "condensedLight" |
-| `customCSSName` | `string` | `""` | Deprecated, use `appearance.cssName` |
-| `appearance.cssLocation` | `string` | `""` | Custom CSS styles file location |
+| `appearance.cssLocation` | `string` | `""` | Path to a custom CSS file injected into the Outlook page |
 | `customCSSLocation` | `string` | `""` | Deprecated, use `appearance.cssLocation` |
 
 ### Tray Icon
@@ -148,26 +156,32 @@ ignored. The examples below use whichever spelling actually applies.
 |--------|------|---------|-------------|
 | `tray.enabled` | `boolean` | `true` | Enable tray icon |
 | `trayIconEnabled` | `boolean` | `true` | Deprecated, use `tray.enabled` |
-| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu |
+| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap |
 | `appIcon` | `string` | `""` | Deprecated, use `tray.icon` |
 | `tray.iconType` | `string` | `"default"` | Type of tray icon. Choices: `default`, `light`, `dark` |
 | `appIconType` | `string` | `"default"` | Deprecated, use `tray.iconType` |
 | `tray.useMutationTitleLogic` | `boolean` | `true` | Use MutationObserver to update the unread counter from the page title |
 | `useMutationTitleLogic` | `boolean` | `true` | Deprecated, use `tray.useMutationTitleLogic` |
-| `disableBadgeCount` | `boolean` | `false` | Disable the badge counter on the taskbar/dock icon |
+| `notifications.badgeCountEnabled` | `boolean` | `true` | Show the badge counter on the taskbar/dock icon |
+| `disableBadgeCount` | `boolean` | `false` | Deprecated, use `notifications.badgeCountEnabled` (inverted: `true` here is `false` there) |
 
 ### Notification System
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `disableNotifications` | `boolean` | `false` | Disable all notifications |
-| `disableNotificationSound` | `boolean` | `false` | Disable the notification sound |
-| `disableNotificationWindowFlash` | `boolean` | `false` | Disable window flashing when there is a notification |
-| `notificationMethod` | `string` | `"web"` | Notification method. Choices: `web`, `electron`, `custom` |
-| `customNotification` | `object` | `{ toastDuration: 5000 }` | Configuration for custom in-app toast notifications (used when `notificationMethod` is `custom`) |
-| `defaultNotificationUrgency` | `string` | `"normal"` | Default urgency for new notifications. Choices: `low`, `normal`, `critical` |
+| `notifications.enabled` | `boolean` | `true` | Show notifications; set `false` to disable all notifications |
+| `disableNotifications` | `boolean` | `false` | Deprecated, use `notifications.enabled` (inverted: `true` here is `false` there) |
+| `notifications.sound.enabled` | `boolean` | `true` | Play the notification sound |
+| `disableNotificationSound` | `boolean` | `false` | Deprecated, use `notifications.sound.enabled` (inverted) |
+| `notifications.windowFlash` | `boolean` | `true` | Flash the window when there is a notification |
+| `disableNotificationWindowFlash` | `boolean` | `false` | Deprecated, use `notifications.windowFlash` (inverted) |
+| `notifications.method` | `string` | `"web"` | Notification method. Choices: `web`, `electron`, `custom` |
+| `notificationMethod` | `string` | `"web"` | Deprecated, use `notifications.method` |
+| `customNotification` | `object` | `{ toastDuration: 5000, width: 360, height: 110, position: "bottomRight", margin: 0, ... }` | Configuration for custom in-app toast notifications (used when `notifications.method` is `custom`): duration, size, screen corner, margin, colours and font sizes. See [Custom Notifications Setup](#custom-notifications-setup) |
+| `notifications.urgency` | `string` | `"normal"` | Default urgency for new notifications. Choices: `low`, `normal`, `critical` |
+| `defaultNotificationUrgency` | `string` | `"normal"` | Deprecated, use `notifications.urgency` |
 | `notifications.timeoutType` | `string` | `"default"` | How long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification `timeoutType`. May not be honoured by every notification daemon. |
-| `notifications.electron.clickAction` | `string` | `"show"` | What clicking a notification does to the main window (`notificationMethod: "electron"` only). Choices: `show` (reveal the window, current behaviour), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing). On Linux whether focus is honoured depends on the window manager. |
+| `notifications.electron.clickAction` | `string` | `"show"` | What clicking a notification does to the main window (`notifications.method: "electron"` only). Choices: `show` (reveal the window, current behaviour), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing). On Linux whether focus is honoured depends on the window manager. |
 
 ### Downloads
 
@@ -182,15 +196,36 @@ ignored. The examples below use whichever spelling actually applies.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `authServerWhitelist` | `string` | `"*"` | Set auth-server-whitelist value |
-| `customCACertsFingerprints` | `array` | `[]` | Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate |
+| `auth.serverWhitelist` | `string` | `"*"` | Set auth-server-whitelist value |
+| `authServerWhitelist` | `string` | `"*"` | Deprecated, use `auth.serverWhitelist` |
+| `auth.customCACertificateFingerprints` | `array` | `[]` | Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate |
+| `customCACertsFingerprints` | `array` | `[]` | Deprecated, use `auth.customCACertificateFingerprints` |
 
 #### Basic Authentication
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `ssoBasicAuthUser` | `string` | `""` | User to use for SSO basic auth |
-| `ssoBasicAuthPasswordCommand` | `string` | `""` | Command to execute to retrieve password for SSO basic auth |
+| `auth.basic.user` | `string` | `""` | User to use for SSO basic auth |
+| `ssoBasicAuthUser` | `string` | `""` | Deprecated, use `auth.basic.user` |
+| `auth.basic.passwordCommand` | `string` | `""` | Command to execute to retrieve password for SSO basic auth |
+| `ssoBasicAuthPasswordCommand` | `string` | `""` | Deprecated, use `auth.basic.passwordCommand` |
+| `auth.basic.hosts` | `array` | `[]` | Hostnames (or parent domains) allowed to receive these credentials or the login dialog, for example your ADFS host. Empty answers any HTTPS server that asks |
+
+The credentials answer an HTTP authentication challenge (Basic or NTLM), and any request the Outlook page makes can raise one. Set `auth.basic.hosts` to the servers that should receive them, so no other server is answered:
+
+```json
+{
+  "auth": {
+    "basic": {
+      "user": "DOMAIN\\user",
+      "passwordCommand": "pass show corp/sso",
+      "hosts": ["adfs.example.com"]
+    }
+  }
+}
+```
+
+A proxy that asks for authentication is always answered, and a server reached over cleartext HTTP never is.
 
 #### Web Login Password Pre-fill
 
@@ -221,7 +256,7 @@ Set `auth.webLogin.passwordCommand` to a command that prints your password (firs
 
 With the example above, the app fills the email and clicks Next, fills the password and clicks Sign in, then on the MFA "Verify your identity" page clicks the **Text** (SMS) option — leaving you only to enter the texted code. Drop `auth.webLogin.autoSubmit`/`auth.webLogin.verifyMethod` if you prefer to click through the steps yourself.
 
-This is separate from **Basic Authentication** above: `ssoBasicAuthPasswordCommand` feeds the native HTTP Basic/NTLM dialog, whereas `auth.webLogin.passwordCommand` fills the browser login form. The password is passed only to the login page (never logged or persisted) and only on the configured login hosts. If your sign-in page is a company-branded `login.microsoftonline.com` page (a logo/background on the standard Microsoft page), the defaults already cover it; only add `auth.webLogin.extraHosts` if the password page is served from a different hostname.
+This is separate from **Basic Authentication** above: `auth.basic.passwordCommand` feeds the native HTTP Basic/NTLM dialog, whereas `auth.webLogin.passwordCommand` fills the browser login form. The password is passed only to the login page (never logged or persisted) and only on the configured login hosts. If your sign-in page is a company-branded `login.microsoftonline.com` page (a logo/background on the standard Microsoft page), the defaults already cover it; only add `auth.webLogin.extraHosts` if the password page is served from a different hostname.
 
 #### Intune SSO
 
@@ -254,6 +289,22 @@ Intune SSO uses a nested `auth.intune` configuration. See the [Intune SSO guide]
 
 Report-only Content Security Policy headers are automatically stripped for domains outside the Microsoft web app itself (such as third-party identity providers). This is necessary because Electron's `contextIsolation: false` setting (required for DOM access to the web app) erroneously enforces report-only CSP as blocking, which breaks third-party SSO providers like Symantec VIP. No configuration is needed.
 
+#### Okta FastPass and other local sign-in apps
+
+Okta FastPass talks to the Okta Verify app on your machine over `localhost`. Outlook for Linux only grants that to Outlook and Microsoft sign-in pages, so an Okta sign-in page shows "Okta FastPass requires network permission". List the sign-in origin to allow it.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `auth.allowLoopbackFor` | `array` | `[]` | Exact https origins allowed to reach apps on this machine over localhost. Grants only that permission, never camera, microphone, notifications or opening other apps. No wildcards, paths or plain http. Restart to apply |
+
+```json
+{
+  "auth": {
+    "allowLoopbackFor": ["https://yourorg.okta.com"]
+  }
+}
+```
+
 #### WebAuthn / FIDO2 Security Keys
 
 Hardware security key authentication (YubiKey, SoloKeys, etc.) for Microsoft Entra ID login. On Linux, Electron's Chromium lacks native WebAuthn hardware support, so this module intercepts `navigator.credentials` calls and routes them to `fido2-tools`. On macOS and Windows, Electron handles WebAuthn natively and this feature is not needed.
@@ -275,8 +326,10 @@ Requires the `fido2-tools` system package: `sudo apt install fido2-tools` (Debia
 | `auth.webauthn.enabled` | `boolean` | `false` | Enable FIDO2 hardware security key support for WebAuthn authentication on Linux |
 | `auth.webauthn.debug` | `boolean` | `false` | Enable verbose WebAuthn diagnostic logging (useful for beta testers troubleshooting key registration) |
 | `auth.webauthn.extraOrigins` | `array` | `[]` | Extra sign-in origins allowed to use hardware keys, in addition to the built-in Microsoft login origins |
+| `auth.webauthn.backend` | `string` | `"fido2"` | `fido2` (USB keys through `fido2-tools`) or `browser` (experimental: a Chrome, Edge, Chromium, Brave or Vivaldi window answers, which reaches a passkey on a phone) |
+| `auth.webauthn.browserPath` | `string` | `""` | Browser for the `browser` backend: an absolute path or a command on `PATH`; empty = the first of Chrome, Edge, Chromium, Brave, Vivaldi found |
 
-Interception is limited to the Microsoft login origins (`https://login.microsoftonline.com`, `https://login.microsoft.com`, `https://login.live.com`). If your tenant is federated and the key prompt is served by your own identity provider, the ceremony is blocked and the log shows `[WEBAUTHN] Blocked request { reason: 'origin-not-allowed' }`. Add that origin to `auth.webauthn.extraOrigins` and restart:
+Interception is limited to the Microsoft login origins (`https://login.microsoftonline.com`, `https://login.microsoft.com`, `https://login.live.com`). If your tenant is federated and the key prompt is served by your own identity provider, the ceremony is blocked and the log shows `[WEBAUTHN] Blocked request { reason: 'origin-not-allowed' }`, or, when the identity provider runs in an embedded frame, `[WEBAUTHN] Skipped a subframe outside the login allowlist` and no key prompt at all. The log never names the origin, since it identifies your tenant. To find it, sign in at outlook.office.com in a regular browser with its developer tools open, and note the scheme and host of the request that loads the page asking for your key (the address bar shows only the outer page when that step is embedded). Add that origin to `auth.webauthn.extraOrigins` and restart:
 
 ```json
 {
@@ -291,12 +344,34 @@ Interception is limited to the Microsoft login origins (`https://login.microsoft
 
 Entries are exact `https` origins: scheme, host and, where the identity provider is not on 443, its port (`https://sso.example.com:8443`). Wildcards, paths and `http` entries are ignored, so a subdomain of a listed origin is not covered and has to be listed in its own right.
 
+##### Passkey on a phone (experimental)
+
+Electron on Linux cannot show the QR code that lets a phone answer a passkey request, so a tenant that accepts only passkeys or security keys cannot be signed in to with a phone passkey. With `"backend": "browser"`, the request is handed to a real Chrome, Edge, Chromium, Brave or Vivaldi: a small browser window opens with an empty throwaway profile, shows the browser's own passkey dialog and QR code, and closes once the phone has answered. `fido2-tools` is not needed for this backend. Closing the window cancels. Passkeys are not registered this way; add them in a browser, on your account's Security info page.
+
+```json
+{
+  "auth": {
+    "webauthn": {
+      "enabled": true,
+      "backend": "browser",
+      "browserPath": "microsoft-edge-stable"
+    }
+  }
+}
+```
+
+Leave `browserPath` empty to use the first browser found. The phone needs Bluetooth on both sides, as in a browser sign-in. Nothing is kept between sign-ins, so each one shows a fresh QR code to scan.
+
+Tested with the AppImage. The deb and rpm packages are not sandboxed either, so they behave the same. It is not expected to work in the Snap: its strict confinement does not let the app start a browser installed on the host. See the [module README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/webauthn/README.md#browser-backend-phone-passkeys) for how it works.
+
 #### Certificates
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `clientCertPath` | `string` | `""` | Custom Client Certs for corporate authentication (certificate must be in pkcs12 format) |
-| `clientCertPassword` | `string` | `""` | Custom Client Certs password for corporate authentication |
+| `auth.clientCertificate.path` | `string` | `""` | Custom Client Certs for corporate authentication (certificate must be in pkcs12 format) |
+| `clientCertPath` | `string` | `""` | Deprecated, use `auth.clientCertificate.path` |
+| `auth.clientCertificate.password` | `string` | `""` | Custom Client Certs password for corporate authentication |
+| `clientCertPassword` | `string` | `""` | Deprecated, use `auth.clientCertificate.password` |
 
 See the [Certificate guide](certificate.md) for custom CA certificates.
 
@@ -375,23 +450,9 @@ Opt-in configuration for the single-window multi-tenant account switcher:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `proxyServer` | `string` | `null` | Proxy Server with format address:port |
-| `network.webRTCIPHandlingPolicy` | `string` | `null` | Controls which network interfaces WebRTC uses for ICE candidate gathering. Choices: `default`, `default_public_and_private_interfaces`, `default_public_interface_only`, `disable_non_proxied_udp` |
+| `network.proxyServer` | `string` | `null` | Proxy Server with format address:port |
+| `proxyServer` | `string` | `null` | Deprecated, use `network.proxyServer` |
 | `network.disableQuic` | `boolean` | `true` | Append Chromium's `--disable-quic` switch at startup. Defaults to `true` to work around concurrent SharePoint/OneDrive downloads aborting with `ERR_QUIC_PROTOCOL_ERROR` on the shared QUIC session (inherited from teams-for-linux issue #2518). Set to `false` to re-enable QUIC if a future Chromium release fixes the underlying transport bug. |
-
-*   `default` - Exposes user's public and local IPs. This is the default behavior. When this policy is used, WebRTC has the right to enumerate all interfaces and bind them to discover public interfaces.
-
-*   `default_public_interface_only` - Exposes user's public IP, but does not expose user's local IP. When this policy is used, WebRTC should only use the default route used by http. This doesn't expose any local addresses.
-
-*   `default_public_and_private_interfaces` - Exposes user's public and local IPs. When this policy is used, WebRTC should only use the default route used by http. This also exposes the associated default private address. Default route is the route chosen by the OS on a multi-homed endpoint.
-
-*   `disable_non_proxied_udp` - Does not expose public or local IPs. When this policy is used, WebRTC should only use TCP to contact peers or servers unless the proxy server supports UDP.
-
-```json
-"network": {
-	"webRTCIPHandlingPolicy": "default_public_interface_only"
-}
-```
 
 ### URL Handling
 
@@ -399,6 +460,10 @@ Opt-in configuration for the single-window multi-tenant account switcher:
 |--------|------|---------|-------------|
 | `urlHandling.defaultHandler` | `string` | `""` | Default application to open HTTP URLs |
 | `defaultURLHandler` | `string` | `""` | Deprecated, use `urlHandling.defaultHandler` |
+| `urlHandling.navigationLock.enabled` | `boolean` | `false` | Block the Outlook window and each profile view from navigating or being redirected to a site outside the trusted ones (Outlook, the Microsoft sign-in hosts, your configured and profile URLs, `urlHandling.navigationLock.extraOrigins`, `auth.webauthn.extraOrigins` and the `auth.webLogin.extraHosts` hosts). A dialog names each blocked site. While off, the first navigation to each such site is only noted in the log |
+| `urlHandling.navigationLock.extraOrigins` | `array` | `[]` | Extra sign-in origins the navigation lock lets the window reach, such as a federated identity provider. Exact https origins (`https://sso.example.com`); wildcards, paths and http entries are ignored |
+
+The navigation lock keeps the privileged preload from running on a page you did not choose. If a sign-in site is blocked, the dialog shows its origin: add it to `urlHandling.navigationLock.extraOrigins` in `config.json` and restart.
 
 ### Keyboard Shortcuts
 
@@ -451,7 +516,7 @@ Wayland display server settings are organized under the `wayland` configuration 
 |--------|------|---------|-------------|
 | `development.webDebug` | `boolean` | `false` | Enable debug at start |
 | `webDebug` | `boolean` | `false` | Deprecated, use `development.webDebug` |
-| `logConfig` | `object` | `{ transports: { console: { level: "info" }, file: { level: false } } }` | Electron-log configuration |
+| `logConfig` | `object` | `{ transports: { console: { level: "info" }, file: { level: false }, ipc: { level: false } } }` | Electron-log configuration |
 | `development.watchConfigFile` | `boolean` | `false` | Watch for changes in config file and reload the app |
 | `watchConfigFile` | `boolean` | `false` | Deprecated, use `development.watchConfigFile` |
 
@@ -480,14 +545,14 @@ When running under Wayland, GPU acceleration is **automatically disabled by defa
 
 **Command-line argument**:
 ```bash
-outlook-for-linux --disableGpu=false
+outlook-for-linux --performance.disableGpu=false
 ```
 
 If you don't set this option at all (via config file or CLI), GPU will be disabled automatically on Wayland. This smart default ensures the app works out of the box while allowing power users to optimize performance.
 :::
 
 :::note XWayland Optimizations
-When running under XWayland (Wayland session with `--ozone-platform=x11`), the app treats it the same as native Wayland by default. If you want GPU acceleration under XWayland, you can enable XWayland-specific optimizations:
+When running under XWayland (a Wayland session with `--ozone-platform=x11`), the app treats it the same as native Wayland by default. The snap ships that flag; with the deb, rpm and AppImage you pass it yourself, since they default to native Wayland ([ADR-034](development/adr/034-native-wayland-default.md)). If you want GPU acceleration under XWayland, you can enable XWayland-specific optimizations:
 
 ```json
 {
@@ -497,9 +562,7 @@ When running under XWayland (Wayland session with `--ozone-platform=x11`), the a
 }
 ```
 
-When enabled, this flag:
-- Keeps GPU acceleration enabled under XWayland (instead of auto-disabling)
-- Skips the `--use-fake-ui-for-media-stream` Chromium flag under XWayland
+When enabled, this flag keeps GPU acceleration enabled under XWayland instead of auto-disabling it.
 
 Only enable it if you are experiencing rendering or performance problems under XWayland.
 :::
@@ -517,13 +580,12 @@ Only enable it if you are experiencing rendering or performance problems under X
 }
 ```
 
-#### Dark Theme with Notifications Disabled
+#### Notifications Disabled
 ```json
 {
-  "appearance": {
-    "cssName": "compactDark"
-  },
-  "disableNotifications": true
+  "notifications": {
+    "enabled": false
+  }
 }
 ```
 
@@ -534,20 +596,47 @@ Only enable it if you are experiencing rendering or performance problems under X
     "intune": {
       "enabled": true,
       "user": "user@company.com"
+    },
+    "clientCertificate": {
+      "path": "/path/to/cert.p12",
+      "password": "password"
     }
   },
-  "clientCertPath": "/path/to/cert.p12",
-  "clientCertPassword": "password",
-  "proxyServer": "proxy.company.com:8080"
+  "network": {
+    "proxyServer": "proxy.company.com:8080"
+  }
 }
 ```
 
 #### Custom Notifications Setup
 ```json
 {
-  "notificationMethod": "custom",
+  "notifications": {
+    "method": "custom"
+  },
   "customNotification": {
     "toastDuration": 5000
+  }
+}
+```
+
+A larger, purple toast in the top-right corner:
+
+```json
+{
+  "notifications": {
+    "method": "custom"
+  },
+  "customNotification": {
+    "width": 440,
+    "height": 150,
+    "position": "topRight",
+    "margin": 12,
+    "backgroundColor": "#5B5FC7",
+    "hoverBackgroundColor": "#4F52B2",
+    "textColor": "#F1F1FF",
+    "titleFontSize": 16,
+    "bodyFontSize": 15
   }
 }
 ```
@@ -558,10 +647,15 @@ Only enable it if you are experiencing rendering or performance problems under X
 > - You experience application freezes with web/electron notifications
 > - OS notifications don't work consistently on your desktop environment
 >
-> **Configuration options:**
+> **Configuration options** (set only the ones you want to change; the rest keep their defaults):
 > - `toastDuration`: Time in milliseconds before toast auto-dismisses (default: 5000ms)
+> - `width` / `height`: Toast size in pixels (default: 360 × 110; limits 200–1000 × 80–600). A taller toast shows more lines of the message.
+> - `position`: Screen corner, one of `bottomRight` (default), `topRight`, `bottomLeft`, `topLeft`
+> - `margin`: Gap in pixels from the screen edges (default: 0). Raise it if the toast covers a panel or dock, which can happen on multi-monitor setups where the reported work area includes the panel. The toast is always kept inside the screen's work area: a margin larger than the space left only moves it as far as the opposite edge.
+> - `backgroundColor`, `hoverBackgroundColor`, `titleColor`, `textColor`: Any CSS colour (defaults: `#2D2D2D`, `#3A3A3A`, `#FFFFFF`, `#D1D1D1`). Invalid values are ignored.
+> - `titleFontSize` / `bodyFontSize`: Font sizes in pixels (defaults: 14 and 13)
 >
-> Toasts appear in the bottom-right corner and clicking them focuses the main Outlook for Linux window.
+> Clicking a toast focuses the main Outlook for Linux window. Size, screen corner, margin, colours and font sizes come from `customNotification`.
 
 ### System-wide Configuration
 
@@ -574,6 +668,8 @@ Outlook for Linux supports system-wide configuration files for enterprise and mu
 
 > [!NOTE]
 > User configurations take precedence over system-wide configurations. This allows administrators to set organization-wide defaults while still allowing individual users to customize their settings.
+>
+> The files merge per setting: a user file that sets one field inside an object option such as `auth` or `network` keeps every other field from the system file and the built-in defaults. Lists such as `electronCLIFlags` are replaced, not combined.
 
 #### Example System-wide Config
 
@@ -584,16 +680,17 @@ Create `/etc/outlook-for-linux/config.json` to set organization-wide defaults:
   "window": {
     "closeOnCross": false
   },
-  "disableNotifications": false,
-  "appearance": {
-    "cssName": "compactDark"
+  "notifications": {
+    "enabled": true
   },
   "auth": {
     "intune": {
       "enabled": true
     }
   },
-  "proxyServer": "proxy.company.com:8080"
+  "network": {
+    "proxyServer": "proxy.company.com:8080"
+  }
 }
 ```
 
@@ -615,42 +712,32 @@ The configuration file can include Electron CLI flags that will be added when th
 > For options that require a value, provide them as an array where the first element is the flag and the second is its value. If no value is needed, you can use a simple string.
 
 > [!WARNING]
-> The `ozone-platform` flag **cannot** be set via `electronCLIFlags` because it must be applied before the Electron process starts (before any JavaScript executes). The current default is `--ozone-platform=x11` on all Linux packaging formats. To force a different backend, pass `--ozone-platform=wayland` as a command-line argument when launching the app, or edit the `Exec=` line in your `.desktop` file. See [Troubleshooting: Wayland / Display Issues](troubleshooting.md#wayland--display-issues) for details.
+> The `ozone-platform` flag **cannot** be set via `electronCLIFlags` because it must be applied before the Electron process starts (before any JavaScript executes). From the first release that includes [ADR-034](development/adr/034-native-wayland-default.md), the deb, rpm and AppImage ship no `--ozone-platform` flag and Chromium picks the backend per session (earlier releases force X11); the snap still ships `--ozone-platform=x11`. To force a backend, pass `--ozone-platform=x11` or `--ozone-platform=wayland` as a command-line argument when launching the app, or edit the `Exec=` line in your `.desktop` file. See [Troubleshooting: Wayland / Display Issues](troubleshooting.md#wayland--display-issues) for details.
 
 #### Custom Feature Flags (enable-features / disable-features)
 
 Outlook for Linux automatically sets Chromium feature flags for optimal functionality. These defaults are applied only if you don't provide your own flags.
 
 **Default Settings:**
-- `--disable-features=HardwareMediaKeyHandling` - Prevents the keyboard media keys from being captured by the web app
-- `--enable-features=WebRTCPipeWireCapturer` - Enables PipeWire capture (Wayland only)
+- `--disable-features=UsePortalAccentColor` (Linux only) - Stops Electron from applying the XDG portal accent color, which can select a sandbox light GTK theme instead of the host theme. If you pass your own `--disable-features` list, include `UsePortalAccentColor` in it; the app logs a warning when it is missing.
 
 **Using Custom Feature Flags:**
 
-If you need custom feature flags, provide them when launching the app. The application respects your flags and will not override them.
+If you need custom feature flags, provide them when launching the app. The application respects your flags and will not override them. A `--disable-features` list you pass replaces the default entirely.
 
 ```bash
-# Example: Adding your own features on Wayland
-outlook-for-linux --enable-features=MyCustomFeature,WebRTCPipeWireCapturer
+# Example: Adding your own features
+outlook-for-linux --enable-features=MyCustomFeature
 
 # Example: Disabling features
-outlook-for-linux --disable-features=HardwareMediaKeyHandling,UnwantedFeature
+outlook-for-linux --disable-features=UnwantedFeature
+
+# Linux: your list replaces the default, so keep UsePortalAccentColor
+outlook-for-linux --disable-features=UsePortalAccentColor,UnwantedFeature
 ```
 
 > [!WARNING]
-> When providing custom flags, **you should include the default features** listed above:
-> - **Always include:** `HardwareMediaKeyHandling` in `--disable-features`
-> - **On Wayland:** Also include `WebRTCPipeWireCapturer` in `--enable-features`
->
-> Missing default features will trigger a warning but won't prevent the app from starting.
-
-**Complete example with custom and default features:**
-
-```bash
-# Wayland users with custom needs
-outlook-for-linux --enable-features=MyFeature,WebRTCPipeWireCapturer \
-                  --disable-features=HardwareMediaKeyHandling,OtherFeature
-```
+> On Linux, include the default `UsePortalAccentColor` in any `--disable-features` list you pass. A missing default triggers a warning but won't prevent the app from starting.
 
 ### Cache Management
 
@@ -698,7 +785,7 @@ The cache management feature automatically cleans cache files when they grow too
 Enable debug logging to monitor cache activities:
 
 ```bash
-outlook-for-linux --logConfig='{"level":"debug"}'
+outlook-for-linux --logConfig.transports.console.level=debug
 ```
 
 **Option 1: Safe cleanup (won't sign you out)**
@@ -790,4 +877,4 @@ Choose combinations that match the keyboard shortcut set selected in Outlook on 
 - **macOS limitation**: Non-QWERTY layouts (Dvorak, AZERTY, Colemak, etc.) are not supported due to [Electron bug #19747](https://github.com/electron/electron/issues/19747)
 - **Linux/Windows**: Works better but may have issues with layout changes during runtime
 
-See [Electron Accelerators](https://www.electronjs.org/docs/latest/api/accelerator) for available key combinations.
+See [Electron Accelerators](https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators) for available key combinations.

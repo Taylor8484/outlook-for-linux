@@ -26,13 +26,14 @@ Enable the switcher in your `config.json`:
 With the flag on, a **Profiles** menu appears in the application menu:
 
 - **Add profile…**: create a new account profile (name, optional custom URL, optional avatar initials and color).
-- **Switch to**: jump between profiles; each runs in its own isolated `persist:` session partition, so cookies, tokens, and storage never cross tenants.
-- **Manage profiles…**: rename or remove existing profiles.
+- **Switch to**: jump between profiles; each runs in its own isolated session (`persist:outlook-profile-{uuid}`), so cookies, tokens, and storage never cross tenants.
+- **Manage profiles…**: rename or remove existing profiles, and turn each profile's **Notifications** and **Sound** on or off. A profile with notifications off still counts its unread in the tray badge and the switcher.
 
 On first launch after enabling the flag, your existing session (the default `persist:outlook-4-linux` partition) is migrated into a default **"My account"** profile, so you stay logged in with no re-authentication.
 
 :::note
-This feature is under active development. Switch via the **bottom-left avatar pill**, the **Profiles** menu, or, after pinning a profile in **Manage profiles…**, the `Ctrl+Alt+1…5` keyboard shortcuts (up to 5 pinned profiles, slotted in list order; active while the app is focused). The switcher is mutually exclusive with Intune SSO (`auth.intune.enabled`); see [Configuration](configuration.md). For the full design, see [ADR-020](development/adr/020-multi-account-profile-switcher).
+This feature is under active development. The tray badge and dock count aggregate across profiles (total unread, tooltip lists the top profiles), and a red dot on the switcher pill marks unread in another profile, with per-profile counts in its dropdown. Clicking a notification switches to the profile it came from. With in-app sign-in recovery (`auth.reauthRecovery.enabled`), a profile whose session expires is cleared and reloaded on its own; the other profiles are left alone. Expired sign-in cookies are cleaned for every profile at startup and after the computer wakes from sleep. Switch via the **bottom-left avatar pill**, the **Profiles** menu, or, after pinning a profile in **Manage profiles…**, the `Ctrl+Alt+1…5` keyboard shortcuts (up to 5 pinned profiles, slotted in list order; active while the app is focused). The switcher is mutually exclusive with Intune SSO (`auth.intune.enabled`); see [Configuration](configuration.md). For the full design, see [ADR-020](development/adr/020-multi-account-profile-switcher).
+
 :::
 
 ## Separate Isolated Instances (Command Line)
@@ -44,16 +45,16 @@ The rest of this page covers the separate-instances approach: one process per ac
 ### Work Profile
 ```bash
 outlook-for-linux \
-  --appIcon=/path/to/work-icon.png \
-  --class=outlook-work \
+  --tray.icon=/path/to/work-icon.png \
+  --window.class=outlook-work \
   --user-data-dir=/home/user/.config/outlook-profile-work
 ```
 
 ### Personal Profile
 ```bash
 outlook-for-linux \
-  --appIcon=/path/to/personal-icon.png \
-  --class=outlook-personal \
+  --tray.icon=/path/to/personal-icon.png \
+  --window.class=outlook-personal \
   --user-data-dir=/home/user/.config/outlook-profile-personal
 ```
 
@@ -63,22 +64,34 @@ Replace the `user-data-dir` with the full path where you want to store the profi
 
 ## Command Line Options
 
-### `--appIcon`
+The options below use the nested names from the [configuration reference](configuration.md). The older flat spellings (`--appIcon`, `--appTitle`, `--class`, `--url`) still work until a future release removes them, but print a Configuration Warning at startup, so update any `.desktop` files or scripts that use them.
+
+### `--tray.icon`
 
 Set a custom tray and window icon for each profile:
 
 ```bash
---appIcon=/path/to/icon.png
+--tray.icon=/path/to/icon.png
 ```
 
 This changes the icon used in the title bar and system tray, making it easy to distinguish between different profiles.
 
-### `--class`
+### `--app.title`
+
+Label each profile's window and tray tooltip:
+
+```bash
+--app.title="Outlook - Work"
+```
+
+Any value other than the default replaces "Outlook" at the end of the window title (for example `Mail - <name> - Outlook - Work`), so taskbars and Alt+Tab show which profile a window belongs to. The same setting is `app.title` in `config.json`.
+
+### `--window.class`
 
 Set the internal application name used by Electron:
 
 ```bash
---class=outlook-work
+--window.class=outlook-work
 ```
 
 This affects:
@@ -119,7 +132,9 @@ Each profile can have its own `config.json` file in its respective user data dir
   "tray": {
     "iconType": "dark"
   },
-  "disableNotificationSound": false,
+  "notifications": {
+    "sound": { "enabled": true }
+  },
   "window": {
     "closeOnCross": false
   }
@@ -135,7 +150,9 @@ Each profile can have its own `config.json` file in its respective user data dir
   "tray": {
     "iconType": "light"
   },
-  "disableNotificationSound": true,
+  "notifications": {
+    "sound": { "enabled": false }
+  },
   "window": {
     "closeOnCross": true
   }
@@ -151,7 +168,7 @@ Each profile can have its own `config.json` file in its respective user data dir
 [Desktop Entry]
 Name=Outlook for Linux (Work)
 Comment=Outlook for Linux - Work Profile
-Exec=/path/to/outlook-for-linux --class=outlook-work --user-data-dir=%h/.config/outlook-profile-work --appIcon=%h/.local/share/icons/outlook-work.png
+Exec=/path/to/outlook-for-linux --window.class=outlook-work --user-data-dir=%h/.config/outlook-profile-work --tray.icon=%h/.local/share/icons/outlook-work.png
 Icon=outlook-work
 Terminal=false
 Type=Application
@@ -164,7 +181,7 @@ StartupWMClass=outlook-work
 [Desktop Entry]
 Name=Outlook for Linux (Personal)
 Comment=Outlook for Linux - Personal Profile
-Exec=/path/to/outlook-for-linux --class=outlook-personal --user-data-dir=%h/.config/outlook-profile-personal --appIcon=%h/.local/share/icons/outlook-personal.png
+Exec=/path/to/outlook-for-linux --window.class=outlook-personal --user-data-dir=%h/.config/outlook-profile-personal --tray.icon=%h/.local/share/icons/outlook-personal.png
 Icon=outlook-personal
 Terminal=false
 Type=Application
@@ -178,9 +195,9 @@ StartupWMClass=outlook-personal
 ```bash
 #!/bin/bash
 /path/to/outlook-for-linux \
-  --class=outlook-work \
+  --window.class=outlook-work \
   --user-data-dir="$HOME/.config/outlook-profile-work" \
-  --appIcon="$HOME/.local/share/icons/outlook-work.png" \
+  --tray.icon="$HOME/.local/share/icons/outlook-work.png" \
   "$@"
 ```
 
@@ -188,9 +205,9 @@ StartupWMClass=outlook-personal
 ```bash
 #!/bin/bash
 /path/to/outlook-for-linux \
-  --class=outlook-personal \
+  --window.class=outlook-personal \
   --user-data-dir="$HOME/.config/outlook-profile-personal" \
-  --appIcon="$HOME/.local/share/icons/outlook-personal.png" \
+  --tray.icon="$HOME/.local/share/icons/outlook-personal.png" \
   "$@"
 ```
 
@@ -203,33 +220,33 @@ For users managing multiple organizations:
 ```bash
 # Organization A
 outlook-for-linux \
-  --class=outlook-org-a \
+  --window.class=outlook-org-a \
   --user-data-dir="$HOME/.config/outlook-org-a" \
-  --appTitle="Outlook - Org A"
+  --app.title="Outlook - Org A"
 
 # Organization B
 outlook-for-linux \
-  --class=outlook-org-b \
+  --window.class=outlook-org-b \
   --user-data-dir="$HOME/.config/outlook-org-b" \
-  --appTitle="Outlook - Org B"
+  --app.title="Outlook - Org B"
 ```
 
 ### Different Outlook URLs
 
-Each instance can load a different Outlook entry point with `--url`, for example a work account on Microsoft 365 and a personal Outlook.com account:
+Each instance can load a different Outlook entry point with `--app.url`, for example a work account on Microsoft 365 and a personal Outlook.com account:
 
 ```bash
 # Microsoft 365 work or school account
 outlook-for-linux \
-  --class=outlook-work \
+  --window.class=outlook-work \
   --user-data-dir="$HOME/.config/outlook-profile-work" \
-  --url="https://outlook.office.com/mail/"
+  --app.url="https://outlook.office.com/mail/"
 
 # Personal Outlook.com account
 outlook-for-linux \
-  --class=outlook-personal \
+  --window.class=outlook-personal \
   --user-data-dir="$HOME/.config/outlook-profile-personal" \
-  --url="https://outlook.live.com/mail/"
+  --app.url="https://outlook.live.com/mail/"
 ```
 
 ## Best Practices
@@ -265,7 +282,7 @@ $HOME/.config/
 
 ### Profiles Not Isolated
 - **Check user-data-dir**: Ensure each profile uses a different directory
-- **Verify class names**: Different `--class` values help window managers distinguish instances
+- **Verify class names**: Different `--window.class` values help window managers distinguish instances
 - **Clear conflicting cache**: Remove cache if profiles seem to share data
 
 ### Icons Not Showing

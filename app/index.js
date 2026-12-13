@@ -5,12 +5,18 @@ const {
   globalShortcut,
   nativeImage,
   session,
+  webContents,
 } = require("electron");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { allowedChannels } = require("./security/ipcValidator");
 const { installIpcSecurity } = require("./security/ipcSecurity");
+const { installWebviewGuard } = require("./security/webviewGuard");
+const quitGuard = require("./utils/quitGuard");
+const { installPermissionHandlers } = require("./security/permissions");
+const { createTrustedPageCheck } = require("./security/trustedPages");
 const { sanitize: sanitizePii } = require("./utils/logSanitizer");
+const { isPreLoginAuthNoise, parseChunkLoadFailure, formatChunkLoadWarning } = require("./utils/rendererErrors");
 const { register: registerGlobalShortcuts } = require("./globalShortcuts");
 const CommandLineManager = require("./startup/commandLine");
 const NotificationService = require("./notifications/service");
@@ -23,7 +29,32 @@ const AutoUpdater = require("./autoUpdater");
 const WebAuthn = require("./webauthn");
 const os = require("node:os");
 
+// Name notifications "Outlook for Linux" instead of the raw app name.
+// Desktop environments read two different fields for the header: KDE shows
+// the notification's app_name (which Electron takes from app.name), GNOME
+// resolves the desktop-entry hint and shows that entry's Name. Cover both.
+// app.name also seeds the default userData path, so pin the path first or
+// existing installs would silently switch config directory.
+if (process.platform === "linux") {
+  const userDataPath = app.getPath("userData");
+  app.setName("Outlook for Linux");
+  app.setPath("userData", userDataPath);
+
+  // The desktop-entry hint must be set unconditionally: Electron pre-sets
+  // CHROME_DESKTOP itself before app code runs, so guarding on the env var
+  // being absent would be a no-op. Sandboxed installs export the entry
+  // under their own id.
+  if (process.env.FLATPAK_ID) {
+    app.setDesktopName(`${process.env.FLATPAK_ID}.desktop`);
+  } else if (process.env.SNAP_INSTANCE_NAME) {
+    app.setDesktopName(`${process.env.SNAP_INSTANCE_NAME}_outlook-for-linux.desktop`);
+  } else {
+    app.setDesktopName("outlook-for-linux.desktop");
+  }
+}
+
 const { NETWORK_ERROR_PATTERNS } = require("./config/defaults");
+const { toRendererConfig } = require("./config/rendererConfig");
 
 function isNetworkError(message) {
   if (typeof message !== 'string') return false;
@@ -118,16 +149,42 @@ const partitionsManager = new PartitionsManager(appConfig.settingsStore);
 // keeping the renderer surface byte-identical with the flag off.
 const profilesManager = new ProfilesManager(appConfig.settingsStore);
 
+// https profile URLs, trusted alongside config.url by the permission handlers,
+// the IPC sender check and the navigation guard. Cached because electron-store
+// re-reads its JSON on every access and permission checks are frequent; profile
+// events invalidate it.
+let profileUrlCache = null;
+const invalidateProfileUrls = () => {
+  profileUrlCache = null;
+};
+profilesManager.on("add", invalidateProfileUrls);
+profilesManager.on("update", invalidateProfileUrls);
+profilesManager.on("remove", invalidateProfileUrls);
+// The same parsed-protocol check ProfilesManager applies when it stores a URL,
+// so every profile URL it accepts (an upper-case scheme included) is trusted.
+const getProfileUrls = () => {
+  profileUrlCache ??= profilesManager
+    .list()
+    .map((p) => p.url)
+    .filter((url) => ProfilesManager.isHttpsUrl(url));
+  return profileUrlCache;
+};
+const isTrustedPage = createTrustedPageCheck(() => [config.url, ...getProfileUrls()]);
+
 // Per-profile WebContentsView lifecycle. Only constructed when the
 // multi-account flag is on; the manager is wired to the main window
 // after `mainAppWindow.onAppReady` resolves.
 let profileViewManager = null;
 
+// ADR-020 Phase 2 unread aggregation; null with the flag off, where the
+// tray/badge handlers keep their single-sender behaviour.
+let unreadAggregator = null;
+
 const customNotificationManager = new CustomNotificationManager(config, mainAppWindow);
 
 // Issue #2512: Electron silently saves downloads to ~/Downloads with no UI
 // feedback unless `session.on('will-download', …)` is wired up. The manager
-// itself attaches to the Teams session inside handleAppReady once the main
+// itself attaches to the app session inside handleAppReady once the main
 // window has been created (the partition is provisioned at that point).
 // `mainAppWindow` is passed so the manager can drive the taskbar progress bar.
 // On Linux, wire in two D-Bus emitters that complement each other:
@@ -172,13 +229,21 @@ if (gotTheLock) {
   // IPC call is validated against the allowlist in app/security/ipcValidator.js.
   // The wrapping also covers removal, so listeners registered per short-lived
   // window can actually be taken off again. See app/security/ipcSecurity.js.
-  installIpcSecurity(ipcMain);
+  // Channels outside the pinned and any-sender lists answer only the app's own
+  // pages and trusted web pages (the configured and profile URLs included).
+  installIpcSecurity(ipcMain, console, isTrustedPage);
+  // Refuse every <webview> attach (GHSA-6xpg-fhf9-chcr). See app/security/webviewGuard.js.
+  installWebviewGuard(app);
+  // Let web pages unload once quitting, so a page's beforeunload handler
+  // cannot block Quit.
+  quitGuard.install(app);
 
   // Restart application when configuration file changes
   ipcMain.on("config-file-changed", restartApp);
-  // Get current application configuration
+  // Get current application configuration, without credentials: page script
+  // in the Outlook window can read whatever this returns (GHSA-58j7-22f8-6xqp)
   ipcMain.handle("get-config", async () => {
-    return config;
+    return toRendererConfig(config);
   });
 
   notificationService.initialize();
@@ -193,22 +258,19 @@ if (gotTheLock) {
   // Set application badge count (dock/taskbar notification)
   ipcMain.handle("set-badge-count", setBadgeCountHandler);
 
-  // Get application version number
-  ipcMain.handle("get-app-version", async () => {
-    return config.appVersion;
-  });
-
   // Log renderer-side unhandled promise rejections
-  ipcMain.on("unhandled-rejection", (_event, errorData) => {
+  ipcMain.on("unhandled-rejection", (event, errorData) => {
     // Payload is constructed and length-capped in app/browser/preload.js;
     // prior to this handler + the ipcValidator allowlist entry these
     // messages were silently dropped. Fields are run through
     // sanitizeRendererLogField to scrub PII before logging.
     try {
-      // Run the noise check on the raw message — the sanitizer may strip
-      // query strings / fragments that contain the auth error code.
+      // Run the chunk and noise checks on the raw message — the sanitizer may
+      // strip query strings / fragments that contain the auth error code.
+      const chunk = parseChunkLoadFailure(errorData?.message);
+      if (chunk) console.warn(formatChunkLoadWarning(chunk));
       const preLoginNoise = isPreLoginAuthNoise(errorData?.message);
-      const log = preLoginNoise ? console.debug : console.error;
+      const log = chunk || preLoginNoise ? console.debug : console.error;
       log("[Renderer] Unhandled rejection:", {
         message: sanitizeRendererLogField(errorData?.message, "unknown"),
         stack: sanitizeRendererLogField(errorData?.stack),
@@ -221,20 +283,23 @@ if (gotTheLock) {
       // source URL, so detection's trusted-source check is skipped (empty source).
       // The pre-login-noise check above only down-levels the LOG; it must not
       // gate detection: the reliable "InteractionRequired" signal arrives inside
-      // these noise-matched messages, so always forward. maybeScheduleAuthRecovery
-      // does its own filtering and only acts on InteractionRequired /
+      // these noise-matched messages, so always forward. Auth recovery
+      // (mainAppWindow/authRecovery.js) does its own filtering and only acts on InteractionRequired /
       // interaction_required (login_required and AuthFailed are logged, not acted on).
-      mainAppWindow.notifyRendererError(errorData?.message, undefined);
+      // The sender attributes the signal to its profile (multi-account).
+      mainAppWindow.notifyRendererError(errorData?.message, undefined, event.sender);
     } catch (err) {
       console.error("[Renderer] Failed to log unhandled-rejection:", err);
     }
   });
 
   // Log renderer-side uncaught window errors
-  ipcMain.on("window-error", (_event, errorData) => {
+  ipcMain.on("window-error", (event, errorData) => {
     try {
+      const chunk = parseChunkLoadFailure(errorData?.message);
+      if (chunk) console.warn(formatChunkLoadWarning(chunk));
       const preLoginNoise = isPreLoginAuthNoise(errorData?.message);
-      const log = preLoginNoise ? console.debug : console.error;
+      const log = chunk || preLoginNoise ? console.debug : console.error;
       log("[Renderer] Window error:", {
         message: sanitizeRendererLogField(errorData?.message, "unknown"),
         filename: sanitizeRendererLogField(errorData?.filename, "") || "",
@@ -248,7 +313,7 @@ if (gotTheLock) {
       // feed the raw (unsanitized) message to auth-failure detection. As with
       // the unhandled-rejection handler, pre-login-noise down-levelling controls
       // only the log level, never whether detection sees the signal.
-      mainAppWindow.notifyRendererError(errorData?.message, errorData?.filename);
+      mainAppWindow.notifyRendererError(errorData?.message, errorData?.filename, event.sender);
     } catch (err) {
       console.error("[Renderer] Failed to log window-error:", err);
     }
@@ -259,6 +324,7 @@ if (gotTheLock) {
 }
 
 function restartApp() {
+  quitGuard.markQuitting();
   console.info("Restarting app...");
   app.relaunch();
   app.exit();
@@ -272,8 +338,8 @@ const MAX_RENDERER_LOG_FIELD_LENGTH = 4096;
  * tokens, IPs, URL query strings, user paths, etc.) and length-caps the
  * result. Non-strings fall back to the supplied fallback.
  *
- * Renderer errors from Teams can contain UserId/tenantId/Trace ID/Correlation
- * ID values that match the shared UUID pattern. CLAUDE.md treats account IDs
+ * Renderer errors from the web app can contain UserId/tenantId/Trace ID/Correlation
+ * ID values that match the shared UUID pattern. AGENTS.md treats account IDs
  * and SSO info as must-not-log.
  *
  * @param {unknown} value - The field value to sanitize.
@@ -312,33 +378,16 @@ function toFiniteNumber(value, fallback = 0) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-// Teams floods the renderer with these error signatures whenever no user is
-// signed in, until the auth-recovery layer (see app/mainAppWindow/index.js)
-// clears stale state and reloads. The recovery layer is the actionable
-// channel for these; mirroring them as console.error in our logs just buries
-// real issues. Down-leveling to console.debug keeps them available without
-// the noise.
-const PRE_LOGIN_AUTH_NOISE_PATTERNS = [
-  "login_required",
-  "aadsts50058",
-  "interactionrequired",
-  "authfailed",
-];
-
-function isPreLoginAuthNoise(message) {
-  if (typeof message !== "string") return false;
-  const lower = message.toLowerCase();
-  return PRE_LOGIN_AUTH_NOISE_PATTERNS.some((p) => lower.includes(p));
-}
-
 // A gone renderer (the Outlook web app) is usually unrecoverable — continuing
 // leaves a blank or unresponsive window, so quit for a clean restart.
 function onRenderProcessGone(event, webContents, details) {
+  quitGuard.markQuitting();
   console.error(`render-process-gone ${JSON.stringify(details)}`);
   app.quit();
 }
 
 function onAppTerminated() {
+  quitGuard.markQuitting();
   app.quit();
 }
 
@@ -412,10 +461,14 @@ function loadMenuToggleSettings() {
     'appIcon'
   ];
 
+  // The store is the user's config.json, so it may hold either ADR-025
+  // spelling; readStoredOption lets the nested one win, as the loader does.
+  const { readStoredOption } = require("./config/renames");
   for (const setting of menuToggleSettings) {
-    if (appConfig.legacyConfigStore.has(setting)) {
-      config[setting] = appConfig.legacyConfigStore.get(setting);
-    }
+    // A value from the command line or environment beats config.json.
+    if (config.optionsSetOutsideConfigFile?.includes(setting)) continue;
+    const value = readStoredOption(appConfig.legacyConfigStore, setting);
+    if (value !== undefined) config[setting] = value;
   }
 }
 
@@ -467,8 +520,12 @@ async function handleAppReady() {
     // exist so their sessions are caught by the session-created listener.
     certificateModule.installCertificateVerifyProc(config, app, session.defaultSession);
 
-    await mainAppWindow.onAppReady(appConfig, profilesManager);
+    // Device permissions only for Outlook, sign-in and the app's own pages
+    // (GHSA-58j7-22f8-6xqp). Same timing as above, so profile partitions are
+    // caught by the session-created listener.
+    installPermissionHandlers(config, app, session.defaultSession, getProfileUrls);
 
+    await mainAppWindow.onAppReady(appConfig, profilesManager, isTrustedPage);
 
     // Flatpak only: record the background permission with the desktop portal
     // and set the Background Apps status line (issue #2815). No-op elsewhere.
@@ -476,17 +533,53 @@ async function handleAppReady() {
 
     // Wire per-profile WebContentsView lifecycle once the main window
     // exists. Bootstrap Profile 0 from the legacy partition so a
-    // pre-existing Teams login survives the first flag flip (ADR-020).
+    // pre-existing Outlook login survives the first flag flip (ADR-020).
     if (config.multiAccount?.enabled) {
       const mainWindow = mainAppWindow.getWindow();
       if (mainWindow) {
         profileViewManager = new ProfileViewManager(
           mainWindow,
           profilesManager,
-          config
+          config,
+          undefined, // screen-share picker binding: not used by Outlook
+          mainAppWindow.bindWindowOpenHandler,
+          undefined, // did-finish-load hook: nothing to inject
+          mainAppWindow.setTitleOverride,
+          undefined, // the default ConnectionManager
+          mainAppWindow.bindNavigationGuard,
+          mainAppWindow.onProfileViewCreated
         );
+        // Auth recovery acts on the profile whose session failed, never on
+        // another one; set before initialize() creates the views.
+        mainAppWindow.setAuthRecoveryProfiles({
+          resolveProfileId: (webContents) => profileViewManager.resolveProfileId(webContents),
+          getStartUrl: (webContents) => profileViewManager.getStartUrl(webContents),
+          getProfileName: (profileId) =>
+            profilesManager.list().find((p) => p.id === profileId)?.name ?? null,
+        });
         profileViewManager.initialize();
+        const {
+          registerProfileNotificationFlags,
+        } = require("./profileNotifications");
+        registerProfileNotificationFlags({
+          ipcMain,
+          getAllWebContents: () => webContents.getAllWebContents(),
+          viewManager: profileViewManager,
+          profilesManager,
+        });
+        const {
+          createProfileActivator,
+          registerWebNotificationClick,
+        } = require("./profileActivation");
+        const activateProfile = createProfileActivator({
+          viewManager: profileViewManager,
+          profilesManager,
+        });
+        notificationService.setProfileActivator(activateProfile);
+        customNotificationManager.setProfileActivator(activateProfile);
+        registerWebNotificationClick({ ipcMain, activate: activateProfile });
         await profileViewManager.bootstrapProfileZeroIfNeeded();
+        unreadAggregator = createUnreadAggregator(profileViewManager);
       } else {
         console.warn(
           "[ProfileViewManager] main window unavailable after onAppReady; multi-account features disabled for this session"
@@ -502,7 +595,7 @@ async function handleAppReady() {
     initializeAutoUpdater();
 
     // Attach the download manager after the partition is provisioned by the
-    // main window. Issue #2512: without this, file downloads from Teams are
+    // main window. Issue #2512: without this, file downloads from Outlook are
     // silent and the user gets no completion feedback.
     downloadManager.initialize(session.fromPartition(config.partition));
 
@@ -526,10 +619,105 @@ function handleCertificateError(event, webContents, url, error, certificate, cal
   });
 }
 
-async function setBadgeCountHandler(_event, count) {
+// Replayed on aggregator attach — renderers dedupe and never re-send an
+// unchanged count, so a pre-attach report would otherwise be lost.
+const preAggregatorBadgeCounts = new Map();
+
+async function setBadgeCountHandler(event, count) {
+  if (unreadAggregator) {
+    unreadAggregator.onBadgeCount(event, count);
+    return;
+  }
+  if (config.multiAccount?.enabled && typeof event?.sender?.id === "number") {
+    preAggregatorBadgeCounts.set(event.sender.id, count);
+  }
+  applyBadgeCount(count);
+}
+
+function applyBadgeCount(count) {
   if (!config.disableBadgeCount) {
     app.setBadgeCount(count);
+    // Electron's own Linux badge path loads libunity at runtime, which none
+    // of our packagings ship, so setBadgeCount is a silent no-op there.
+    // Mirror the count over the LauncherEntry broadcast the docks actually
+    // listen to — the same route downloads use for dock progress.
+    if (os.platform() === "linux") {
+      try {
+        require("./downloadManager/launcherEntryEmitter").update({
+          count,
+          countVisible: count > 0,
+        });
+      } catch (error) {
+        console.warn("[Badge] LauncherEntry emit failed", {
+          message: error.message,
+        });
+      }
+    }
   }
+}
+
+// Factory so the flag-off path never touches any of this wiring.
+function createUnreadAggregator(viewManager) {
+  const ProfileUnreadAggregator = require("./profileUnread");
+  const { createBadgeRenderBridge } = require("./profileUnread/badgeRenderBridge");
+
+  const requestBadgeRender = createBadgeRenderBridge({
+    ipcMain,
+    getTarget: () => viewManager.getActiveWebContents(),
+    // createFromDataURL yields an EMPTY image (not a throw) for malformed
+    // payloads; a bad reply must resolve null, never become the fallback.
+    sanitizeIcon: (icon) =>
+      nativeImage.createFromDataURL(icon).isEmpty() ? null : icon,
+  });
+
+  // Cached: electron-store re-reads its JSON on every access, and this sits
+  // on the per-badge-tick path. Profile events invalidate it.
+  let nameCache = null;
+  const getProfileName = (profileId) => {
+    if (!nameCache) {
+      nameCache = new Map(profilesManager.list().map((p) => [p.id, p.name]));
+    }
+    return nameCache.get(profileId) ?? null;
+  };
+  const invalidateNames = () => {
+    nameCache = null;
+  };
+  profilesManager.on("add", invalidateNames);
+  profilesManager.on("update", invalidateNames);
+  profilesManager.on("remove", invalidateNames);
+
+  const aggregator = new ProfileUnreadAggregator({
+    // Pure map read; getProfileFor re-reads the settings file per call.
+    resolveProfileId: (event) => viewManager.resolveProfileId(event?.sender),
+    isPrimarySender: (event) => viewManager.isPrimaryProfileSurface(event),
+    getProfileName,
+    requestBadgeRender,
+    // Outlook for Linux draws no presence dot on the tray icon.
+    wantsPresenceOverlay: () => false,
+    applyTray: (update) => mainAppWindow.getTray()?.applyAggregate(update),
+    applyBadgeCount,
+    appTitle: config.appTitle,
+    onUnreadChanged: (unread) => viewManager.updateSwitcherUnread(unread),
+  });
+
+  // No surface is left to report a zero after removal or a view dying on
+  // its own — holding the last count would inflate the badge all session.
+  // PVM's own "add" handler registers first and teaches the sender map the
+  // new owner (Profile 0 bootstrapping mid-session); then carry over any
+  // count the root window reported before it was attributable.
+  profilesManager.on("add", () => aggregator.reattribute());
+  profilesManager.on("remove", ({ removedId }) =>
+    aggregator.removeProfile(removedId)
+  );
+  viewManager.onProfileViewGone((profileId) =>
+    aggregator.removeProfile(profileId)
+  );
+  mainAppWindow.getTray()?.setAggregator(aggregator);
+  for (const [senderId, count] of preAggregatorBadgeCounts) {
+    aggregator.onBadgeCount({ sender: { id: senderId } }, count);
+  }
+  preAggregatorBadgeCounts.clear();
+  return aggregator;
 }
 
 function handleGlobalShortcutDisabled() {

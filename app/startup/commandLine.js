@@ -8,6 +8,26 @@ class CommandLineManager {
     // this switch Chromium's autoplay policy suspends the AudioContext after
     // the first play and rejects subsequent audio on all renderer paths.
     app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
+    // Electron 43.4.0 feeds the XDG portal accent color into the Linux theme,
+    // which can select a sandbox fallback light GTK theme even when the host
+    // portal reports dark (#3023). Disable UsePortalAccentColor on Linux until
+    // Electron picks up the Chromium follow-up. A caller-supplied
+    // --disable-features list replaces this default, so leave it untouched and
+    // warn if it omits the token.
+    if (process.platform === "linux") {
+      if (app.commandLine.hasSwitch("disable-features")) {
+        const disabledFeatures = new Set(app.commandLine.getSwitchValue("disable-features").split(","));
+        if (!disabledFeatures.has("UsePortalAccentColor")) {
+          console.warn(
+            "disable-features switch already set without UsePortalAccentColor. " +
+            "The app may follow a sandbox GTK theme instead of the operating system theme."
+          );
+        }
+      } else {
+        app.commandLine.appendSwitch("disable-features", "UsePortalAccentColor");
+      }
+    }
   }
 
   static addSwitchesAfterConfigLoad(config) {

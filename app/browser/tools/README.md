@@ -13,6 +13,7 @@ These tools operate in the renderer process and interact directly with the Outlo
 #### [mutationTitle.js](mutationTitle.js)  
 Uses MutationObserver to track title changes for unread message counting and tray icon updates.
 
+
 ### UI & Display
 
 #### [trayIconChooser.js](trayIconChooser.js) & [trayIconRenderer.js](trayIconRenderer.js)
@@ -60,7 +61,8 @@ Choose combinations that match the keyboard shortcut set selected in Outlook on 
 - ⚠️ **macOS**: Non-QWERTY layouts (Dvorak, AZERTY, Colemak, etc.) are **not supported** due to [Electron bug #19747](https://github.com/electron/electron/issues/19747)
 - On Linux/Windows: Works better but may have issues with layout changes during runtime
 
-Set to empty array `[]` or omit from config to disable. See [Electron Accelerators](https://www.electronjs.org/docs/latest/api/accelerator) for key combinations.
+Set to empty array `[]` or omit from config to disable. See [Electron Accelerators](https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators) for key combinations.
+
 
 ## Architecture Patterns
 

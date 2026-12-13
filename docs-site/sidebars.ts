@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'User Guide',
       items: [
+
         'certificate',
         'troubleshooting',
       ],
@@ -83,13 +84,8 @@ const sidebars: SidebarsConfig = {
             'development/adr/028-third-party-idp-otc-prefill',
             'development/adr/029-config-schema-single-source-of-truth',
             'development/adr/031-ozone-platform-x11-default',
-          ],
-        },
-        {
-          type: 'category',
-          label: 'Research & Analysis',
-          items: [
-            'development/research/README',
+            'development/adr/034-native-wayland-default',
+            'development/adr/035-renderer-trust-boundary',
           ],
         },
       ],

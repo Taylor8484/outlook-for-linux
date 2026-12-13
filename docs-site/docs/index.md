@@ -29,9 +29,6 @@ For a custom configuration, drop a JSON file at `~/.config/outlook-for-linux/con
   "window": {
     "closeOnCross": false
   },
-  "appearance": {
-    "followSystemTheme": true
-  },
   "tray": {
     "enabled": true
   }
@@ -51,7 +48,6 @@ If the app misbehaves, the [Troubleshooting guide](troubleshooting.md) covers th
 - **Custom CA certificates and proxy** support for corporate networks
 - **Global shortcuts, spellcheck, custom CSS, and zoom**
 - **AppImage auto-updater**, cache management, and a GPU info window for diagnosing rendering problems
-- **Flatpak background portal** support, so a sandboxed build can keep running in the background
 - **Hardened IPC** with channel validation, and logs sanitised of personal information
 
 ## Guides

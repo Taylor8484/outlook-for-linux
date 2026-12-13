@@ -29,7 +29,7 @@ window's `contentView` as the **topmost** child.
 An earlier upstream iteration (in teams-for-linux) used a full-width top strip; on the root profile it
 overlapped Teams' global search + back/forward, and every alternative top-band
 position hit some Teams control (search center, nav left, account menu right)
-(#2661 review). Teams' **bottom-left** is empty, so the pill lives there and
+(upstream #2661 review). Teams' **bottom-left** is empty, so the pill lives there and
 covers nothing. A native title-bar button isn't an option on Linux — with the
 native frame the window controls are WM-drawn, and going frameless to draw them
 ourselves is a CSD/SSD minefield, explicitly out of scope.
@@ -45,7 +45,7 @@ no auth-path rerouting.
 |------|------|
 | `switcher.html` | Pill + dropdown markup, strict CSP, external assets only |
 | `switcher.css` | Pill/dropdown styling; system font, neutral gray + per-profile `avatarColor`, dark mode via `prefers-color-scheme` |
-| `switcher.js` | Renderer logic: paint pill, build dropdown, switch/add/manage, open/close, subscribe to state pushes |
+| `switcher.js` | Renderer logic: paint pill, build dropdown, switch/add/manage, open/close, subscribe to state and unread pushes (dot on the pill for unread in another profile, count badge per row) |
 | `preload.js` | `contextBridge` `profileSwitcherApi` (contextIsolation + sandbox) |
 
 ## IPC
@@ -57,6 +57,7 @@ no auth-path rerouting.
 | `profile-switcher-open-manage` | renderer→main | open the existing Manage-profiles dialog (handled by `Menus`) |
 | `profile-switcher-set-expanded` | renderer→main | grow the view to full-window while the dropdown is open (handled by `ProfileViewManager`) |
 | `profile-switcher-state` | main→renderer | push `{ profiles, activeId }` on any add/update/switch/remove |
+| `profile-switcher-unread` | main→renderer | push `{ unreadByProfileId }` when a profile's unread count changes; replayed when the pill loads |
 
 All channels are allowlisted in
 [`app/security/ipcValidator.js`](../security/ipcValidator.js). Everything is

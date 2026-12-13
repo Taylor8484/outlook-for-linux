@@ -8,6 +8,7 @@ const {
   ipcMain,
   shell,
 } = require("electron");
+const fs = require("node:fs");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 const appMenu = require("./appMenu");
@@ -17,7 +18,9 @@ const {
   clearStorageForPartitions,
 } = require("../utils/storagePartitions");
 const Tray = require("./tray");
+const { markQuitting } = require("../utils/quitGuard");
 const TrayIconChooser = require("../browser/tools/trayIconChooser");
+const themeIcon = require("./themeIcon");
 const { SpellCheckProvider } = require("../spellCheckProvider");
 const GpuInfoWindow = require("../gpuInfoWindow");
 const AddProfileDialog = require("../profileDialogs/addProfile");
@@ -27,6 +30,7 @@ const {
   writeMigratedConfig,
   MIGRATED_FILE,
 } = require("../config/migrateFile");
+const { writeStoredOption } = require("../config/renames");
 
 let _Menus_onSpellCheckerLanguageChanged = new WeakMap();
 class Menus {
@@ -77,6 +81,7 @@ class Menus {
 
   async quit(clearStorage = false) {
     this.allowQuit = true;
+    markQuitting();
 
     clearStorage =
       clearStorage &&
@@ -170,7 +175,7 @@ class Menus {
   // cannot be built (no profilesManager).
   #attachMenu(menu) {
     if (
-      this.configGroup.startupConfig.menubar == "hidden" &&
+      this.configGroup.startupConfig.menubar === "hidden" &&
       this.#multiAccountOn()
     ) {
       const template = [buildProfilesMenu(this)].filter(Boolean);
@@ -190,13 +195,13 @@ class Menus {
     // With multi-account OFF the pre-feature `removeMenu()` behaviour is
     // untouched; otherwise #attachMenu picks the full or profiles-only menu.
     if (
-      this.configGroup.startupConfig.menubar == "hidden" &&
+      this.configGroup.startupConfig.menubar === "hidden" &&
       !this.#multiAccountOn()
     ) {
       this.window.removeMenu();
     } else {
       this.#attachMenu(menu);
-      if (this.configGroup.startupConfig.menubar == "hidden") {
+      if (this.configGroup.startupConfig.menubar === "hidden") {
         this.window.setMenuBarVisibility(false);
       }
     }
@@ -287,8 +292,8 @@ class Menus {
   }
 
   onClose(event) {
-    console.debug("window close");
     if (!this.allowQuit && !this.configGroup.startupConfig.closeAppOnCross) {
+      console.debug("window close");
       event.preventDefault();
       if (this.configGroup.startupConfig.minimizeOnClose) {
         this.window.minimize();
@@ -296,6 +301,11 @@ class Menus {
         this.hide();
       }
     } else {
+      // Closing here ends the app (closeAppOnCross, or a Quit already under
+      // way), so mark quitting before logging or closing to allow page unload
+      // and suppress IPC log forwarding to disposing frames.
+      markQuitting();
+      console.debug("window close");
       this.tray?.close();
       this.window.webContents.session.flushStorageData();
     }
@@ -309,7 +319,8 @@ class Menus {
     });
     if (result && result.length > 0) {
       const selectedPath = result[0];
-      if (nativeImage.createFromPath(selectedPath).isEmpty()) {
+      const image = nativeImage.createFromPath(selectedPath);
+      if (image.isEmpty()) {
         dialog.showMessageBoxSync(this.window, {
           type: "error",
           title: "Choose App Icon",
@@ -319,25 +330,84 @@ class Menus {
         return;
       }
       this.configGroup.startupConfig.appIcon = selectedPath;
-      this.configGroup.legacyConfigStore.set("appIcon", selectedPath);
+      writeStoredOption(this.configGroup.legacyConfigStore, "appIcon", selectedPath);
       this.tray?.setBaseIconPath(selectedPath);
       this.#updateWindowIcon(selectedPath);
+      if (themeIcon.supported()) {
+        this.#askThemeIcon(image);
+      }
       this.updateMenu();
     }
   }
 
+  #askThemeIcon(image) {
+    const opts = this.#themeIconOptions();
+    const choice = dialog.showMessageBoxSync(this.window, {
+      type: "question",
+      title: "App Icon",
+      message: "Also use it for the taskbar and launcher?",
+      detail:
+        "This copies the icon into your icon theme under ~/.local/share/icons. " +
+        "It shows on the next start, on some desktops after you log in again. " +
+        "You can change this later under App Icon.",
+      buttons: ["Yes", "No"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (choice === 0) {
+      themeIcon.install(image, opts);
+    } else {
+      themeIcon.remove(opts);
+    }
+  }
+
+  toggleThemeIcon() {
+    const opts = this.#themeIconOptions();
+    if (themeIcon.installed(opts)) {
+      themeIcon.remove(opts);
+    } else {
+      const image = nativeImage.createFromPath(this.configGroup.startupConfig.appIcon);
+      if (image.isEmpty()) {
+        dialog.showMessageBoxSync(this.window, {
+          type: "error",
+          title: "App Icon",
+          message: "The chosen icon could not be read as an image.",
+          detail: "Choose it again under App Icon, then tick this box.",
+        });
+      } else {
+        this.#installThemeIcon(image);
+      }
+    }
+    this.updateMenu();
+  }
+
+  #themeIconOptions() {
+    return { windowClass: this.configGroup.startupConfig.class };
+  }
+
+  #installThemeIcon(image) {
+    if (!themeIcon.install(image, this.#themeIconOptions())) return;
+    dialog.showMessageBoxSync(this.window, {
+      type: "info",
+      title: "App Icon",
+      message: "The taskbar and launcher pick up the icon on the next start.",
+      detail: "Some desktops only refresh it after you log in again.",
+    });
+  }
+
   resetAppIcon() {
     this.configGroup.startupConfig.appIcon = "";
-    this.configGroup.legacyConfigStore.set("appIcon", "");
+    writeStoredOption(this.configGroup.legacyConfigStore, "appIcon", "");
     const iconChooser = new TrayIconChooser(this.configGroup.startupConfig);
     const iconPath = iconChooser.getFile();
     this.tray?.setBaseIconPath(iconPath);
     this.#updateWindowIcon(iconPath);
+    themeIcon.remove(this.#themeIconOptions());
     this.updateMenu();
   }
 
   #updateWindowIcon(iconPath) {
-    this.window.setIcon(nativeImage.createFromPath(iconPath));
+    this.window.setIcon(TrayIconChooser.windowImage(iconPath));
     if (!app.dock) return;
     // The tray asset is 16px on macOS but the dock needs >=128px, so the
     // default is resolved separately here, exactly as startup does it.
@@ -437,6 +507,52 @@ class Menus {
     }
   }
 
+  // Opens config.json in the user's default editor. The file usually does not
+  // exist — startup logs "No config file found ... using default values" — and
+  // shell.openPath on a missing path just returns an error string, so an empty
+  // stub is written first. That also gives the user something to edit rather
+  // than an empty buffer they have to save into the right place themselves.
+  async openConfigFile() {
+    const configFile = this.configGroup.configFilePath;
+    try {
+      if (!fs.existsSync(configFile)) {
+        fs.mkdirSync(path.dirname(configFile), { recursive: true });
+        fs.writeFileSync(configFile, "{}\n");
+      }
+    } catch (err) {
+      this.#reportOpenFailure("config file", configFile, err.message);
+      return;
+    }
+    await this.#openPath("config file", configFile);
+  }
+
+  async openConfigFolder() {
+    await this.#openPath("config folder", this.configGroup.configPath);
+  }
+
+  // shell.openPath resolves to an empty string on success and to the reason as
+  // a string on failure — it does not reject — so the result has to be checked.
+  async #openPath(what, target) {
+    let reason;
+    try {
+      reason = await shell.openPath(target);
+    } catch (err) {
+      reason = err.message;
+    }
+    if (reason) {
+      this.#reportOpenFailure(what, target, reason);
+    }
+  }
+
+  #reportOpenFailure(what, target, reason) {
+    console.error(`Failed to open ${what} at ${target}: ${reason}`);
+    dialog.showMessageBoxSync(this.window, {
+      message: `Could not open the ${what}.\n\n${target}\n\n${reason}`,
+      title: "Open config",
+      type: "error",
+    });
+  }
+
   addProfile() {
     this.addProfileDialog?.show();
   }
@@ -469,7 +585,7 @@ class Menus {
     // behaviour stays byte-identical to pre-feature (where updateMenu also
     // re-attached the menu unconditionally).
     if (
-      this.configGroup.startupConfig.menubar == "hidden" &&
+      this.configGroup.startupConfig.menubar === "hidden" &&
       this.#multiAccountOn()
     ) {
       this.window.setMenuBarVisibility(false);
@@ -491,7 +607,7 @@ class Menus {
   toggleDisableNotifications() {
     this.configGroup.startupConfig.disableNotifications =
       !this.configGroup.startupConfig.disableNotifications;
-    this.configGroup.legacyConfigStore.set(
+    writeStoredOption(this.configGroup.legacyConfigStore,
       "disableNotifications",
       this.configGroup.startupConfig.disableNotifications
     );
@@ -501,7 +617,7 @@ class Menus {
   toggleDisableNotificationSound() {
     this.configGroup.startupConfig.disableNotificationSound =
       !this.configGroup.startupConfig.disableNotificationSound;
-    this.configGroup.legacyConfigStore.set(
+    writeStoredOption(this.configGroup.legacyConfigStore,
       "disableNotificationSound",
       this.configGroup.startupConfig.disableNotificationSound
     );
@@ -511,7 +627,7 @@ class Menus {
   toggleDisableNotificationWindowFlash() {
     this.configGroup.startupConfig.disableNotificationWindowFlash =
       !this.configGroup.startupConfig.disableNotificationWindowFlash;
-    this.configGroup.legacyConfigStore.set(
+    writeStoredOption(this.configGroup.legacyConfigStore,
       "disableNotificationWindowFlash",
       this.configGroup.startupConfig.disableNotificationWindowFlash
     );
@@ -521,7 +637,7 @@ class Menus {
   toggleDisableBadgeCount() {
     this.configGroup.startupConfig.disableBadgeCount =
       !this.configGroup.startupConfig.disableBadgeCount;
-    this.configGroup.legacyConfigStore.set(
+    writeStoredOption(this.configGroup.legacyConfigStore,
       "disableBadgeCount",
       this.configGroup.startupConfig.disableBadgeCount
     );
@@ -530,7 +646,7 @@ class Menus {
 
   setNotificationUrgency(value) {
     this.configGroup.startupConfig.defaultNotificationUrgency = value;
-    this.configGroup.legacyConfigStore.set("defaultNotificationUrgency", value);
+    writeStoredOption(this.configGroup.legacyConfigStore, "defaultNotificationUrgency", value);
     this.updateMenu();
   }
 
@@ -728,7 +844,7 @@ function chooseLanguage(item, menus) {
 }
 
 function removeFromList(list, item) {
-  const itemIndex = list.findIndex((l) => l == item);
+  const itemIndex = list.findIndex((l) => l === item);
   if (itemIndex >= 0) {
     list.splice(itemIndex, 1);
   }
@@ -737,7 +853,7 @@ function removeFromList(list, item) {
 }
 
 function addToList(list, item) {
-  const itemIndex = list.findIndex((l) => l == item);
+  const itemIndex = list.findIndex((l) => l === item);
   if (itemIndex < 0) {
     list.push(item);
   }

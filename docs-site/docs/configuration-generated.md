@@ -10,58 +10,58 @@ For configuration examples, file locations, and platform-specific notes, see the
 
 | Option | Type | Default | Description | Apply |
 |--------|------|---------|-------------|-------|
-| `appIcon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu **Deprecated:** use tray.icon instead | `live` |
+| `appIcon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap **Deprecated:** use tray.icon instead | `live` |
 | `appIconType` | `string` | `"default"` | Type of tray icon to be used **Deprecated:** use tray.iconType instead | `restart` |
 | `appTitle` | `string` | `"Microsoft Outlook"` | A text to be suffixed with page title **Deprecated:** use app.title instead | `restart` |
 | `alwaysOnTop` | `boolean` | `true` | Keep the pop-out window always on top of other windows. **Deprecated:** use window.alwaysOnTop instead | `restart` |
-| `authServerWhitelist` | `string` | `"*"` | Set auth-server-whitelist value | `restart` |
+| `authServerWhitelist` | `string` | `"*"` | Set auth-server-whitelist value **Deprecated:** use auth.serverWhitelist instead | `restart` |
 | `chromeUserAgent` | `string` | `"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<version> Safari/537.36"` | Google Chrome User Agent **Deprecated:** use platform.chromeUserAgent instead | `restart` |
-| `customCACertsFingerprints` | `array` | `[]` | Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate | `restart` |
+| `customCACertsFingerprints` | `array` | `[]` | Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate **Deprecated:** use auth.customCACertificateFingerprints instead | `restart` |
 | `customCSSLocation` | `string` | `""` | custom CSS styles file location **Deprecated:** use appearance.cssLocation instead | `restart` |
 | `class` | `string` | `null` | A custom value for the WM_CLASS property **Deprecated:** use window.class instead | `restart` |
 | `cacheManagement` | `object` | `{"enabled":false,"maxCacheSizeMB":600,"cacheCheckIntervalMs":3600000}` | Cache management configuration to prevent daily logout issues | `restart` |
 | `clearStorageData` | `boolean` | `null` | Flag to clear storage data. Expects an object of the type https://www.electronjs.org/docs/latest/api/session#sesclearstoragedataoptions **Deprecated:** use storage.clearData instead | `restart` |
-| `clientCertPath` | `string` | `""` | Custom Client Certs for corporate authentication (certificate must be in pkcs12 format) | `restart` |
-| `clientCertPassword` | `string` | `""` | Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format) | `restart` |
+| `clientCertPath` | `string` | `""` | Custom Client Certs for corporate authentication (certificate must be in pkcs12 format) **Deprecated:** use auth.clientCertificate.path instead | `restart` |
+| `clientCertPassword` | `string` | `""` | Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format) **Deprecated:** use auth.clientCertificate.password instead | `restart` |
 | `closeAppOnCross` | `boolean` | `false` | Close the app when clicking the close (X) cross **Deprecated:** use window.closeOnCross instead | `restart` |
-| `defaultNotificationUrgency` | `string` | `"normal"` | Default urgency for new notifications (low/normal/critical) | `live` |
+| `defaultNotificationUrgency` | `string` | `"normal"` | Default urgency for new notifications (low/normal/critical) **Deprecated:** use notifications.urgency instead | `live` |
 | `defaultURLHandler` | `string` | `""` | Default application to be used to open the HTTP URLs **Deprecated:** use urlHandling.defaultHandler instead | `restart` |
 | `disableGpu` | `boolean` | `false` | A flag to disable GPU and hardware acceleration (can be useful if the window remains blank) **Deprecated:** use performance.disableGpu instead | `restart` |
 | `download` | `object` | `{"enabled":false,"notifyOnDownloadComplete":true,"showProgressBar":true,"showTitlePrefix":true,"saveDirectory":"","alwaysAskWhereToSave":false,"openWhenDone":false}` | Download manager configuration. enabled: master switch for the entire feature, defaults to false while the feature is in early development — set true to opt in. notifyOnDownloadComplete: show a system notification when a file download finishes (click opens the containing folder). showProgressBar: drive the taskbar progress bar and KDE JobView / Unity LauncherEntry signals while downloads are in flight. showTitlePrefix: also prefix the window title with [N%] as a portable fallback for environments where the other progress signals aren't rendered; set to false to keep the title untouched when KDE / Ubuntu already show progress elsewhere. saveDirectory: absolute path to always save allowed downloads into without prompting (empty string uses the OS default download directory). alwaysAskWhereToSave: show the native Save As dialog for every download (takes precedence over saveDirectory). openWhenDone: open each completed download in the OS default handler. When a download is interrupted by a Microsoft 365 / SharePoint / tenant policy the failure notification explains the likely cause and clicking it opens the file's link in your browser. All sub-flags only take effect when enabled is true. | `restart` |
-| `disableNotifications` | `boolean` | `false` | A flag to disable all notifications | `live` |
-| `disableNotificationSound` | `boolean` | `false` | Disable notification sound | `live` |
-| `disableNotificationWindowFlash` | `boolean` | `false` | A flag indicates whether to disable window flashing when there is a notification | `live` |
-| `notifications` | `object` | `{"timeoutType":"default","electron":{"clickAction":"show"}}` | Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either). | `restart` |
-| `disableBadgeCount` | `boolean` | `false` | A flag indicates whether to disable the badge counter on the taskbar/dock icon | `live` |
-| `disableGlobalShortcuts` | `array` | `[]` | Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use **Deprecated:** use shortcuts.disableWhileFocused instead | `restart` |
+| `disableNotifications` | `boolean` | `false` | A flag to disable all notifications **Deprecated:** use notifications.enabled instead | `live` |
+| `disableNotificationSound` | `boolean` | `false` | Disable notification sound **Deprecated:** use notifications.sound.enabled instead | `live` |
+| `disableNotificationWindowFlash` | `boolean` | `false` | A flag indicates whether to disable window flashing when there is a notification **Deprecated:** use notifications.windowFlash instead | `live` |
+| `notifications` | `object` | `{"timeoutType":"default","electron":{"clickAction":"show"},"enabled":true,"sound":{"enabled":true},"windowFlash":true,"badgeCountEnabled":true,"method":"web","urgency":"normal"}` | Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either). enabled, sound, windowFlash, badgeCountEnabled, method and urgency replace the deprecated disableNotifications, disableNotificationSound, disableNotificationWindowFlash, disableBadgeCount, notificationMethod and defaultNotificationUrgency options; the disable* booleans are inverted, so `disableNotifications: true` becomes `enabled: false`. | `restart` |
+| `disableBadgeCount` | `boolean` | `false` | A flag indicates whether to disable the badge counter on the taskbar/dock icon **Deprecated:** use notifications.badgeCountEnabled instead | `live` |
+| `disableGlobalShortcuts` | `array` | `[]` | Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use **Deprecated:** use shortcuts.disableWhileFocused instead | `restart` |
 | `globalShortcuts` | `array` | `[]` | Global keyboard shortcuts that work system-wide. Disabled by default (opt-in). See configuration docs for details and limitations **Deprecated:** use shortcuts.global instead | `restart` |
 | `electronCLIFlags` | `array` | `[]` | Electron CLI flags **Deprecated:** use performance.electronCLIFlags instead | `restart` |
 | `emulateWinChromiumPlatform` | `boolean` | `false` | Use windows platform information in chromium. This is helpful if MFA app does not support Linux. **Deprecated:** use platform.emulateWindowsChromium instead | `restart` |
 | `frame` | `boolean` | `true` | Specify false to create a Frameless Window. Default is true **Deprecated:** use window.frame instead | `restart` |
-| `logConfig` | `object` | `{"transports":{"console":{"level":"info"},"file":{"level":false}}}` | Electron-log configuration. See logger.js for configurable values. To disable it provide a Falsy value. | `restart` |
+| `logConfig` | `object` | `{"transports":{"console":{"level":"info"},"file":{"level":false},"ipc":{"level":false}}}` | Electron-log configuration. See logger.js for configurable values. To disable it provide a Falsy value. | `restart` |
 | `menubar` | `string` | `"auto"` | A value controls the menu bar behaviour **Deprecated:** use window.menubar instead | `restart` |
 | `minimized` | `boolean` | `false` | Start the application minimized **Deprecated:** use window.minimized instead | `restart` |
 | `minimizeOnClose` | `boolean` | `false` | Minimize the window when clicking the close (X) cross instead of hiding it to the tray (ignored when closeAppOnCross is true) **Deprecated:** use window.minimizeOnClose instead | `restart` |
-| `notificationMethod` | `string` | `"web"` | Notification method to be used by the application (web/electron/custom) | `restart` |
-| `customNotification` | `object` | `{"toastDuration":5000}` | Custom in-app notification system configuration | `restart` |
+| `notificationMethod` | `string` | `"web"` | Notification method to be used by the application (web/electron/custom) **Deprecated:** use notifications.method instead | `restart` |
+| `customNotification` | `object` | `{"toastDuration":5000,"width":360,"height":110,"position":"bottomRight","margin":0,"backgroundColor":"#2D2D2D","hoverBackgroundColor":"#3A3A3A","titleColor":"#FFFFFF","textColor":"#D1D1D1","titleFontSize":14,"bodyFontSize":13}` | Custom in-app notification system configuration | `restart` |
 | `partition` | `string` | `"persist:outlook-4-linux"` | BrowserWindow webpreferences partition **Deprecated:** use app.partition instead | `restart` |
-| `proxyServer` | `string` | `null` | Proxy Server with format address:port | `restart` |
-| `network` | `object` | `{"disableQuic":true}` | Network configuration. disableQuic: Append Chromium's --disable-quic switch at startup. Defaults to true to work around issue #2518 (concurrent SharePoint downloads abort with ERR_QUIC_PROTOCOL_ERROR on the shared QUIC session). Set to false to re-enable QUIC if a future Chromium release fixes the underlying transport bug. | `restart` |
+| `proxyServer` | `string` | `null` | Proxy Server with format address:port **Deprecated:** use network.proxyServer instead | `restart` |
+| `network` | `object` | `{"disableQuic":true,"proxyServer":null}` | Network configuration. disableQuic: Append Chromium's --disable-quic switch at startup. Defaults to true to work around issue #2518 (concurrent SharePoint downloads abort with ERR_QUIC_PROTOCOL_ERROR on the shared QUIC session). Set to false to re-enable QUIC if a future Chromium release fixes the underlying transport bug. proxyServer: proxy server with format address:port, replacing the deprecated proxyServer option. | `restart` |
 | `spellCheckerLanguages` | `array` | `[]` | Array of languages to use with Electron's spell checker (experimental) **Deprecated:** use platform.spellCheckerLanguages instead | `restart` |
-| `ssoBasicAuthUser` | `string` | `""` | User to use for SSO basic auth. | `restart` |
-| `ssoBasicAuthPasswordCommand` | `string` | `""` | Command to execute to retrieve password for SSO basic auth. | `restart` |
+| `ssoBasicAuthUser` | `string` | `""` | User to use for SSO basic auth. **Deprecated:** use auth.basic.user instead | `restart` |
+| `ssoBasicAuthPasswordCommand` | `string` | `""` | Command to execute to retrieve password for SSO basic auth. **Deprecated:** use auth.basic.passwordCommand instead | `restart` |
 | `trayIconEnabled` | `boolean` | `true` | Enable tray icon **Deprecated:** use tray.enabled instead | `restart` |
 | `url` | `string` | `"https://outlook.office.com/mail/"` | Microsoft Outlook URL **Deprecated:** use app.url instead | `restart` |
 | `useMutationTitleLogic` | `boolean` | `true` | Use MutationObserver to update counter from title **Deprecated:** use tray.useMutationTitleLogic instead | `restart` |
 | `watchConfigFile` | `boolean` | `false` | Watch for changes in the config file and reload the app **Deprecated:** use development.watchConfigFile instead | `restart` |
 | `webDebug` | `boolean` | `false` | Enable debug at start **Deprecated:** use development.webDebug instead | `restart` |
 | `media` | `object` | `{"macPerformanceMode":true}` | Media and rendering settings. macPerformanceMode: on macOS, force-enable native hardware/rendering optimizations (Metal ANGLE, GPU rasterization) at startup; defaults to true, set false to opt out without disabling the GPU entirely. | `restart` |
-| `auth` | `object` | `{"intune":{"enabled":false,"user":""},"webauthn":{"enabled":false,"debug":false,"extraOrigins":[]},"reauthRecovery":{"enabled":false},"clientCertificate":{"pinDialog":{"enabled":false}},"webLogin":{"user":"","passwordCommand":"","extraHosts":[],"autoSubmit":false,"verifyMethod":""},"keepMsalCacheEncryptionCookie":{"enabled":true,"days":400}}` | Authentication configuration. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from ssoBasicAuth*, which drive the native HTTP Basic/NTLM dialog, not the web form. | `restart` |
+| `auth` | `object` | `{"intune":{"enabled":false,"user":""},"webauthn":{"enabled":false,"debug":false,"extraOrigins":[],"backend":"fido2","browserPath":""},"allowLoopbackFor":[],"reauthRecovery":{"enabled":false},"clientCertificate":{"pinDialog":{"enabled":false},"path":"","password":""},"serverWhitelist":"*","basic":{"user":"","passwordCommand":"","hosts":[]},"customCACertificateFingerprints":[],"webLogin":{"user":"","passwordCommand":"","extraHosts":[],"autoSubmit":false,"verifyMethod":""},"keepMsalCacheEncryptionCookie":{"enabled":true,"days":400}}` | Authentication configuration. auth.allowLoopbackFor lists exact https sign-in origins (e.g. https://yourorg.okta.com for Okta FastPass) allowed to reach apps on this machine over localhost; it grants only that permission and is empty by default. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.webauthn.backend 'browser' (experimental) hands sign-in requests to a real Chrome, Edge, Chromium, Brave or Vivaldi instead of fido2-tools, which reaches a passkey on a phone (QR code); auth.webauthn.browserPath picks the browser. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. With multiAccount.enabled this is per profile: a failure in one profile clears and reloads only that profile. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from auth.basic.*, which drive the native HTTP Basic/NTLM dialog, not the web form. auth.serverWhitelist, auth.basic.user, auth.basic.passwordCommand, auth.clientCertificate.path, auth.clientCertificate.password and auth.customCACertificateFingerprints replace the deprecated authServerWhitelist, ssoBasicAuthUser, ssoBasicAuthPasswordCommand, clientCertPath, clientCertPassword and customCACertsFingerprints options. | `restart` |
 | `multiAccount` | `object` | `{"enabled":false}` | Multi-account profile switcher configuration (see ADR-020). enabled: opt-in flag for the single-window multi-tenant switcher. Mutually exclusive with auth.intune.enabled; when both are true a startup warning is logged and multi-account is disabled for the session. | `restart` |
 | `wayland` | `object` | `{"xwaylandOptimizations":false}` | Wayland display server configuration. xwaylandOptimizations: keeps GPU composition enabled when running under XWayland (by default it is disabled on Wayland to prevent blank windows) | `restart` |
 | `shortcuts` | `object` | `{"global":[],"disableWhileFocused":[]}` | Keyboard shortcut configuration. global: global keyboard shortcuts that work system-wide, disabled by default (opt-in). disableWhileFocused: global shortcuts to disable while the app is in focus. Replaces the deprecated globalShortcuts and disableGlobalShortcuts options. | `restart` |
 | `storage` | `object` | `{"clearData":null}` | Storage configuration. clearData: flag to clear storage data, expects an object of the type https://www.electronjs.org/docs/latest/api/session#sesclearstoragedataoptions. Replaces the deprecated clearStorageData option. | `restart` |
-| `urlHandling` | `object` | `{"defaultHandler":""}` | How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option. | `restart` |
+| `urlHandling` | `object` | `{"defaultHandler":"","navigationLock":{"enabled":false,"extraOrigins":[]}}` | How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option. urlHandling.navigationLock keeps the Outlook window on the sites you trust: with enabled set to true, a navigation or redirect to any other site is blocked and a dialog names it; while it is off, such a navigation is only noted once in the log. | `restart` |
 | `appearance` | `object` | `{"cssLocation":""}` | Custom CSS configuration. Replaces the deprecated customCSSLocation option. | `restart` |
 | `platform` | `object` | `{"chromeUserAgent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<version> Safari/537.36","emulateWindowsChromium":false,"spellCheckerLanguages":[]}` | Platform emulation and OS integration configuration. Replaces the deprecated chromeUserAgent, emulateWinChromiumPlatform and spellCheckerLanguages options. | `restart` |
 | `app` | `object` | `{"title":"Microsoft Outlook","url":"https://outlook.office.com/mail/","partition":"persist:outlook-4-linux"}` | Core application identity and the Outlook URL it loads. Replaces the deprecated appTitle, url and partition options. | `restart` |
@@ -97,6 +97,12 @@ Object options group several related settings. The tables below list each nested
 |-------|------|---------|-------------|
 | `notifications.timeoutType` | `string` | `"default"` | How long notifications stay in the system notification center (Linux/Windows only); may not be honoured by every notification daemon. |
 | `notifications.electron.clickAction` | `string` | `"show"` | What clicking an Electron notification does (notificationMethod `electron` only): `show` reveals the window and lets Outlook open the item the notification came from (default), `restore` also un-minimises and focuses it (helps on GNOME), `none` does nothing at all. |
+| `notifications.enabled` | `boolean` | `true` | Show notifications; set false to disable all notifications |
+| `notifications.sound.enabled` | `boolean` | `true` | Play the notification sound |
+| `notifications.windowFlash` | `boolean` | `true` | Flash the window when there is a notification |
+| `notifications.badgeCountEnabled` | `boolean` | `true` | Show the badge counter on the taskbar/dock icon |
+| `notifications.method` | `string` | `"web"` | Notification method to be used by the application (web/electron/custom) |
+| `notifications.urgency` | `string` | `"normal"` | Default urgency for new notifications (low/normal/critical) |
 
 ### logConfig
 
@@ -104,18 +110,30 @@ Object options group several related settings. The tables below list each nested
 |-------|------|---------|-------------|
 | `logConfig.transports.console.level` | `string|boolean` | `"info"` | electron-log level for the console transport (error/warn/info/verbose/debug/silly); set to false to disable console logging. |
 | `logConfig.transports.file.level` | `string|boolean` | `false` | electron-log level for the file transport (error/warn/info/verbose/debug/silly); false (the default) disables file logging. |
+| `logConfig.transports.ipc.level` | `string|boolean` | `false` | electron-log level for the IPC transport (error/warn/info/verbose/debug/silly); false (the default) disables forwarding main-process logs to renderer DevTools. |
 
 ### customNotification
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `customNotification.toastDuration` | `number` | `5000` | Time in milliseconds before a custom toast notification auto-dismisses. |
+| `customNotification.width` | `number` | `360` | Toast width in pixels (200 to 1000). |
+| `customNotification.height` | `number` | `110` | Toast height in pixels (80 to 600). A taller toast shows more lines of the message. |
+| `customNotification.position` | `string` | `"bottomRight"` | Screen corner the toast appears in. |
+| `customNotification.margin` | `number` | `0` | Gap in pixels between the toast and the screen edges (0 to 500). Raise it if the toast covers a panel or dock. |
+| `customNotification.backgroundColor` | `string` | `"#2D2D2D"` | Toast background, any CSS colour (e.g. "#5B5FC7"). |
+| `customNotification.hoverBackgroundColor` | `string` | `"#3A3A3A"` | Toast background while the pointer is over it, any CSS colour. |
+| `customNotification.titleColor` | `string` | `"#FFFFFF"` | Title text colour, any CSS colour. |
+| `customNotification.textColor` | `string` | `"#D1D1D1"` | Message text colour, any CSS colour. |
+| `customNotification.titleFontSize` | `number` | `14` | Title font size in pixels (8 to 40). |
+| `customNotification.bodyFontSize` | `number` | `13` | Message font size in pixels (8 to 40). |
 
 ### network
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `network.disableQuic` | `boolean` | `true` | Append Chromium's --disable-quic switch at startup to work around QUIC protocol errors (issue #2518). |
+| `network.proxyServer` | `string` | `null` | Proxy Server with format address:port |
 
 ### media
 
@@ -131,9 +149,19 @@ Object options group several related settings. The tables below list each nested
 | `auth.intune.user` | `string` | `""` | User (e-mail) to use for Intune SSO. |
 | `auth.webauthn.enabled` | `boolean` | `false` | Enable FIDO2 hardware security key support for WebAuthn authentication on Linux (requires fido2-tools). |
 | `auth.webauthn.debug` | `boolean` | `false` | Enable verbose WebAuthn diagnostic logging, intended for beta testers troubleshooting key registration. |
+| `auth.webauthn.backend` | `string` | `"fido2"` | Which backend answers security key and passkey requests on Linux: 'fido2' (default, USB keys through fido2-tools) or 'browser' (experimental: a real Chrome, Edge, Chromium, Brave or Vivaldi window opens for the request, with a throwaway profile, and shows its own dialog, including the QR code for a passkey on a phone; sign-in only, passkeys are registered in a browser). |
+| `auth.webauthn.browserPath` | `string` | `""` | Browser for auth.webauthn.backend 'browser': an absolute path or a command on PATH. Empty (default) = the first of google-chrome-stable, google-chrome, microsoft-edge-stable, microsoft-edge, chromium, chromium-browser, brave-browser, vivaldi-stable, vivaldi found on PATH. |
 | `auth.webauthn.extraOrigins` | `array` | `[]` | Extra sign-in origins allowed to use hardware security keys, in addition to the built-in Microsoft login origins (https://login.microsoftonline.com, https://login.microsoft.com, https://login.live.com). Add your federated IdP origin if the FIDO2 prompt happens off the Microsoft hosts. Exact https origins only: scheme, host and, where the IdP is not on 443, its port (e.g. 'https://sso.example.com' or 'https://sso.example.com:8443'). Wildcards, paths and http entries are ignored. |
-| `auth.reauthRecovery.enabled` | `boolean` | `false` | Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app. |
+| `auth.allowLoopbackFor` | `array` | `[]` | Exact https sign-in origins allowed to reach apps on this machine over localhost (Chromium local network access), e.g. https://yourorg.okta.com for Okta FastPass talking to Okta Verify. Grants only that permission, never camera, microphone, notifications or opening other apps. Empty by default (denied). Wildcards, paths and plaintext http are ignored. |
+| `auth.reauthRecovery.enabled` | `boolean` | `false` | Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app. With multiAccount.enabled, recovery acts only on the profile whose session failed. |
 | `auth.clientCertificate.pinDialog.enabled` | `boolean` | `false` | Show a PIN dialog for smartcard / PKCS#11 client certificates on Linux (issue #2639); off by default. Has no effect on macOS or Windows, which provide native PIN prompts. |
+| `auth.clientCertificate.path` | `string` | `""` | Custom Client Certs for corporate authentication (certificate must be in pkcs12 format) |
+| `auth.clientCertificate.password` | `string` | `""` | Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format) |
+| `auth.serverWhitelist` | `string` | `"*"` | Set auth-server-whitelist value |
+| `auth.basic.user` | `string` | `""` | User to use for SSO basic auth. |
+| `auth.basic.passwordCommand` | `string` | `""` | Command to execute to retrieve password for SSO basic auth. |
+| `auth.basic.hosts` | `array` | `[]` | Hostnames (or parent domains) allowed to receive the basic auth credentials or the login dialog, for example your ADFS host. Empty answers any HTTPS server that asks. Proxy challenges are always answered, and cleartext HTTP servers never are. |
+| `auth.customCACertificateFingerprints` | `array` | `[]` | Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate |
 | `auth.webLogin.user` | `string` | `""` | Email/username pre-filled into the account field of the web sign-in page when it is empty. Empty disables it. |
 | `auth.webLogin.passwordCommand` | `string` | `""` | Command whose first stdout line is pre-filled into the web sign-in password field. Runs in a shell; use your own password manager (e.g. 'pass show outlook'). Empty disables it. The app stores no secret. |
 | `auth.webLogin.extraHosts` | `array` | `[]` | Extra hostnames (or parent domains) to treat as sign-in pages, in addition to the built-in Microsoft login hosts (login.microsoftonline.com, login.microsoft.com, login.live.com). Add your federated IdP host if sign-in happens off the Microsoft hosts. |
@@ -159,7 +187,7 @@ Object options group several related settings. The tables below list each nested
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `shortcuts.global` | `array` | `[]` | Global keyboard shortcuts that work system-wide. Disabled by default (opt-in). See configuration docs for details and limitations |
-| `shortcuts.disableWhileFocused` | `array` | `[]` | Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use |
+| `shortcuts.disableWhileFocused` | `array` | `[]` | Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use |
 
 ### storage
 
@@ -172,6 +200,8 @@ Object options group several related settings. The tables below list each nested
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `urlHandling.defaultHandler` | `string` | `""` | Default application to be used to open the HTTP URLs |
+| `urlHandling.navigationLock.enabled` | `boolean` | `false` | Block the Outlook window, and each multi-account profile view, from navigating to or being redirected to a site outside the trusted ones: Outlook, the Microsoft sign-in hosts, your configured URL and profile URLs, the origins in navigationLock.extraOrigins and auth.webauthn.extraOrigins, and the hosts in auth.webLogin.extraHosts. A dialog names each blocked site. Off by default; while off, the first navigation to each such site is only noted in the log. |
+| `urlHandling.navigationLock.extraOrigins` | `array` | `[]` | Extra sign-in origins the navigation lock lets the Outlook window reach, for example your federated identity provider. Exact https origins only: scheme, host and, where the site is not on 443, its port (e.g. 'https://sso.example.com'). Wildcards, paths and http entries are ignored. Only used when navigationLock.enabled is true. |
 
 ### appearance
 
@@ -191,7 +221,7 @@ Object options group several related settings. The tables below list each nested
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `app.title` | `string` | `"Microsoft Outlook"` | A text to be suffixed with page title |
+| `app.title` | `string` | `"Microsoft Outlook"` | Window title suffix: replaces the trailing 'Outlook' in the page title when changed from the default, and is used as the tray tooltip |
 | `app.url` | `string` | `"https://outlook.office.com/mail/"` | Microsoft Outlook URL |
 | `app.partition` | `string` | `"persist:outlook-4-linux"` | BrowserWindow webpreferences partition |
 
@@ -212,7 +242,7 @@ Object options group several related settings. The tables below list each nested
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `tray.enabled` | `boolean` | `true` | Enable tray icon |
-| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu |
+| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap |
 | `tray.iconType` | `string` | `"default"` | Type of tray icon to be used |
 | `tray.useMutationTitleLogic` | `boolean` | `true` | Use MutationObserver to update counter from title |
 

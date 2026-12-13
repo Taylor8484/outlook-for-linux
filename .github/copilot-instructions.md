@@ -44,15 +44,20 @@ npm run dist:linux    # Build Linux packages (AppImage, deb, rpm, snap)
 ### Critical Warnings
 
 > [!IMPORTANT]
-> **Preload IPC Initialization** - The `trayIconRenderer` and `webauthnOverride` modules MUST be included in the IPC initialization list in `app/browser/preload.js`. `trayIconRenderer` has been accidentally removed multiple times in git history. See issue #1902 and CLAUDE.md for details.
+> **Preload IPC Initialization** - The `trayIconRenderer` and `webauthnOverride` modules MUST be flagged `ipc: true` in the module list in `app/browser/preload.js`. `trayIconRenderer` has been accidentally removed multiple times in git history. See issue #1902 and CLAUDE.md for details.
 
 ```javascript
-// REQUIRED in app/browser/preload.js
-const modulesRequiringIpc = new Set(["trayIconRenderer", "webauthnOverride"]);
-if (modulesRequiringIpc.has(module.name)) {
+// REQUIRED in app/browser/preload.js: entries flagged `ipc: true` receive ipcRenderer
+{ name: "webauthnOverride", path: "./tools/webauthnOverride", ipc: true },
+{ name: "trayIconRenderer", path: "./tools/trayIconRenderer", ipc: true },
+// ...
+if (module.ipc === true) {
+
   moduleInstance.init(config, ipcRenderer);
 }
 ```
+
+The flag lives on each entry and the loop is indexed rather than a `Set` with `for...of`, because page script shares the preload's JavaScript world and can patch `Set.prototype.has` or the array iterator (see ADR-035).
 
 ## Project Architecture
 

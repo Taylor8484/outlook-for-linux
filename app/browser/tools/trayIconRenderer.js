@@ -1,12 +1,17 @@
+"use strict";
+
 const { nativeImage } = require("electron");
 const TrayIconChooser = require("./trayIconChooser");
 class TrayIconRenderer {
   #lastRequestedCount;
   #updateSequence = 0;
   #baseIconDataUrl = null;
+  // Private: anything on `this` is reachable from page script, including via
+  // the bind(this) below (GHSA-58j7-22f8-6xqp).
+  #ipcRenderer = null;
 
   init(config, ipcRenderer) {
-    this.ipcRenderer = ipcRenderer;
+    this.#ipcRenderer = ipcRenderer;
     this.config = config;
     const iconChooser = new TrayIconChooser(config);
     this.baseIcon = nativeImage.createFromPath(iconChooser.getFile());
@@ -18,6 +23,26 @@ class TrayIconRenderer {
       "unread-count",
       this.updateActivityCount.bind(this),
     );
+    // ADR-020 Phase 2: main has no canvas, so it asks a live renderer to
+    // composite the aggregate badge. Flag-gated: with multi-account off main
+    // never asks.
+    if (config.multiAccount?.enabled) {
+      ipcRenderer.on('render-aggregate-badge', async (_event, { requestId, count }) => {
+        let icon = null;
+        // With nothing to draw the reply stays null and the tray keeps its
+        // plain icon.
+        if (count > 0) {
+          try {
+            icon = await this.render(count);
+          } catch (error) {
+            console.error("[TRAY_DIAG] Aggregate render failed", {
+              message: error.message,
+            });
+          }
+        }
+        ipcRenderer.send('aggregate-badge-rendered', { requestId, icon });
+      });
+    }
     // Read the new path from the delta, not from this.config: preload's own
     // config-changed listener registers after this one, so this.config still
     // holds the previous value when we run.
@@ -80,7 +105,7 @@ class TrayIconRenderer {
       return;
     }
 
-    this.ipcRenderer.send("tray-update", {
+    this.#ipcRenderer.send("tray-update", {
       icon: icon,
       flash: count > 0 && !this.config.disableNotificationWindowFlash,
       count: count,
@@ -92,7 +117,7 @@ class TrayIconRenderer {
     });
 
     if (!this.config.disableBadgeCount) {
-      await this.ipcRenderer.invoke("set-badge-count", count).catch(err =>
+      await this.#ipcRenderer.invoke("set-badge-count", count).catch(err =>
         console.error("[TRAY_DIAG] Failed to set badge count:", err.message)
       );
     }

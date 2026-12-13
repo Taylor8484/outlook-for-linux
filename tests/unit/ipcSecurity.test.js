@@ -3,11 +3,15 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const { installIpcSecurity } = require('../../app/security/ipcSecurity');
 
-const ALLOWED = 'webauthn:touch-cancel';
-const OTHER_ALLOWED = 'webauthn:pin-cancel';
+// Any-sender channels: the tests using these are about registration and
+// removal, not about who sent the message, and they emit bare events.
+const ALLOWED = 'get-zoom-level';
+const OTHER_ALLOWED = 'get-config';
 const BLOCKED = 'not-an-allowlisted-channel';
 
 /**
@@ -23,7 +27,7 @@ function fakeIpcMain() {
 
 // validateIpcChannel warns on the console for every blocked channel, and the
 // wrapper logs its own line. Neither is what is under test.
-const silent = { error() {} };
+const silent = { error() {}, warn() {} };
 let originalWarn;
 
 beforeEach(() => {
@@ -119,6 +123,23 @@ describe('IPC security - listener removal', () => {
 
     ipcMain.removeListener(ALLOWED, handler);
 
+    assert.strictEqual(ipcMain.listenerCount(ALLOWED), 0);
+  });
+
+  // A dialog that registers its reply with once() removes it when the window
+  // closes without an answer. If that removal misses, every cancelled dialog
+  // leaves a listener behind.
+  it('removes a once() listener that has not fired yet', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    let calls = 0;
+    const handler = () => { calls++; };
+
+    ipcMain.once(ALLOWED, handler);
+    ipcMain.removeListener(ALLOWED, handler);
+    ipcMain.emit(ALLOWED, {});
+
+    assert.strictEqual(calls, 0);
     assert.strictEqual(ipcMain.listenerCount(ALLOWED), 0);
   });
 
@@ -243,5 +264,284 @@ describe('IPC security - allowlist enforcement', () => {
 
     assert.strictEqual(Object.hasOwn(received, '__proto__'), false);
     assert.strictEqual(received.safe, 1);
+  });
+});
+
+// GHSA-3vg9-cwq9-p773 / GHSA-58j7-22f8-6xqp: some channels belong to the app's
+// own dialogs (the profile dialogs, the secure prompt). A web page in the
+// window must not reach them, so they only answer frames that show a file
+// shipped in the app directory.
+describe('IPC security - app-page-only channels', () => {
+  const PICKER_CHANNEL = 'profile-add';
+  const EVENT_CHANNEL = 'secure-prompt:submit';
+  const appPage = { senderFrame: { url: pathToFileURL(path.join(__dirname, '..', '..', 'app', 'profileDialogs', 'addProfile', 'addProfile.html')).href } };
+
+  for (const [label, event] of [
+    ['a remote page', { senderFrame: { url: 'https://outlook.office.com/mail/' } }],
+    ['a file outside the app directory', { senderFrame: { url: 'file:///tmp/evil.html' } }],
+    ['a sender with no frame', {}],
+  ]) {
+    it(`rejects invoke requests from ${label}`, async () => {
+      const ipcMain = fakeIpcMain();
+      installIpcSecurity(ipcMain, silent);
+      let called = false;
+      ipcMain.handle(PICKER_CHANNEL, () => { called = true; });
+
+      await assert.rejects(
+        () => ipcMain.invokeHandlers.get(PICKER_CHANNEL)(event, { name: 'x' }),
+        /Unauthorized IPC channel/,
+      );
+      assert.strictEqual(called, false);
+    });
+  }
+
+  it('drops dialog events sent by a remote page', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    let called = false;
+    ipcMain.once(EVENT_CHANNEL, () => { called = true; });
+
+    ipcMain.emit(EVENT_CHANNEL, { senderFrame: { url: 'https://outlook.office.com/mail/' } }, { id: 'reply:0' });
+    assert.strictEqual(called, false);
+  });
+
+  // The once() wrapper checks the sender first and removes itself only for an
+  // allowed event, so a rejected event cannot spend the dialog's listener.
+  it('keeps a once() listener armed after a rejected event, then fires it once', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    const received = [];
+    ipcMain.once(EVENT_CHANNEL, (_event, source) => received.push(source.id));
+
+    ipcMain.emit(EVENT_CHANNEL, { senderFrame: { url: 'https://outlook.office.com/mail/' } }, { id: 'spoofed' });
+    ipcMain.emit(EVENT_CHANNEL, appPage, { id: 'reply:1' });
+    ipcMain.emit(EVENT_CHANNEL, appPage, { id: 'reply:2' });
+
+    assert.deepStrictEqual(received, ['reply:1']);
+    assert.strictEqual(ipcMain.listenerCount(EVENT_CHANNEL), 0);
+  });
+
+  it('serves the app page itself', async () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    ipcMain.handle(PICKER_CHANNEL, () => 'sources');
+
+    assert.strictEqual(await ipcMain.invokeHandlers.get(PICKER_CHANNEL)(appPage, { name: 'x' }), 'sources');
+  });
+
+  it('leaves an any-sender channel open to any page', async () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    ipcMain.handle(ALLOWED, () => 'result');
+
+    assert.strictEqual(
+      await ipcMain.invokeHandlers.get(ALLOWED)({ senderFrame: { url: 'https://outlook.office.com/mail/' } }, {}),
+      'result',
+    );
+  });
+});
+
+describe('IPC security - listener failures', () => {
+  function recordingLogger() {
+    const errors = [];
+    return { errors, error: (...args) => errors.push(args) };
+  }
+
+  it('contains an exception thrown by an on() listener and keeps it registered', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    let calls = 0;
+    ipcMain.on(ALLOWED, (_event, payload) => {
+      calls += 1;
+      return payload.width;
+    });
+
+    assert.doesNotThrow(() => ipcMain.emit(ALLOWED, { sender: 'win' }));
+    ipcMain.emit(ALLOWED, { sender: 'win' }, { width: 1 });
+
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(logger.errors.length, 1);
+    assert.ok(logger.errors[0][0].includes(ALLOWED), logger.errors[0][0]);
+    assert.strictEqual(logger.errors[0][1].name, 'TypeError');
+  });
+
+  it('contains an exception thrown by a once() listener', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    ipcMain.once(ALLOWED, () => {
+      const error = new Error("ENOENT: no such file, open '/home/alice/.config/outlook-for-linux/settings.json'");
+      error.code = 'ENOENT';
+      throw error;
+    });
+
+    assert.doesNotThrow(() => ipcMain.emit(ALLOWED, { sender: 'win' }, {}));
+    assert.strictEqual(logger.errors.length, 1);
+    assert.deepStrictEqual(logger.errors[0][1], { name: 'Error', code: 'ENOENT' });
+    // Neither the message nor the stack is logged: both can carry a path.
+    assert.ok(!JSON.stringify(logger.errors[0]).includes('alice'));
+    assert.strictEqual(ipcMain.listenerCount(ALLOWED), 0);
+  });
+
+  it('handles the rejection of an async listener', async () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      ipcMain.on(ALLOWED, async () => {
+        throw new Error('async boom');
+      });
+      ipcMain.emit(ALLOWED, { sender: 'win' }, {});
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    assert.deepStrictEqual(unhandled, []);
+    assert.strictEqual(logger.errors.length, 1);
+    assert.strictEqual(logger.errors[0][1].name, 'Error');
+  });
+});
+
+// ADR-035: the preload runs on every page the Outlook window shows, so channels
+// outside the pinned and any-sender lists answer only the app's own pages and
+// trusted web pages.
+describe('IPC security - channels that answer trusted pages', () => {
+  const CLASS_3 = 'show-notification';
+  const trusted = { senderFrame: { url: 'https://outlook.office.com/mail/' } };
+  const untrusted = { senderFrame: { url: 'https://sso.corp.example/login?user=alice' } };
+
+  function recordingLogger() {
+    const warnings = [];
+    const errors = [];
+    return {
+      warnings,
+      errors,
+      warn: (...args) => warnings.push(args),
+      error: (...args) => errors.push(args),
+    };
+  }
+
+  it('refuses an on() event from an untrusted sender and accepts a trusted one', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    const seen = [];
+    ipcMain.on(CLASS_3, (_event, payload) => seen.push(payload));
+
+    ipcMain.emit(CLASS_3, untrusted, 'refused');
+    ipcMain.emit(CLASS_3, trusted, 'accepted');
+
+    assert.deepStrictEqual(seen, ['accepted']);
+  });
+
+  it('refuses a once() event without consuming the listener', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    const seen = [];
+    ipcMain.once(CLASS_3, (_event, payload) => seen.push(payload));
+
+    ipcMain.emit(CLASS_3, untrusted, 'refused');
+    assert.strictEqual(ipcMain.listenerCount(CLASS_3), 1);
+    ipcMain.emit(CLASS_3, trusted, 'accepted');
+    ipcMain.emit(CLASS_3, trusted, 'again');
+
+    assert.deepStrictEqual(seen, ['accepted']);
+    assert.strictEqual(ipcMain.listenerCount(CLASS_3), 0);
+  });
+
+  it('rejects a handle() request from an untrusted sender and serves a trusted one', async () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    let calls = 0;
+    ipcMain.handle(CLASS_3, () => { calls += 1; return 'result'; });
+    const handler = ipcMain.invokeHandlers.get(CLASS_3);
+
+    await assert.rejects(() => handler(untrusted, {}), /Unauthorized IPC channel/);
+    assert.strictEqual(calls, 0);
+    assert.strictEqual(await handler(trusted, {}), 'result');
+  });
+
+  it('accepts the configured origin through the predicate, resolved on every message', () => {
+    const ipcMain = fakeIpcMain();
+    let trustedNow = false;
+    installIpcSecurity(ipcMain, silent, () => trustedNow);
+    const seen = [];
+    ipcMain.on(CLASS_3, (_event, payload) => seen.push(payload));
+
+    ipcMain.emit(CLASS_3, untrusted, 'before');
+    trustedNow = true;
+    ipcMain.emit(CLASS_3, untrusted, 'after');
+
+    assert.deepStrictEqual(seen, ['after']);
+  });
+
+  it('lets an in-process emit with no event reach the listener', () => {
+    const ipcMain = fakeIpcMain();
+    installIpcSecurity(ipcMain, silent);
+    let calls = 0;
+    ipcMain.on('config-file-changed', () => { calls += 1; });
+
+    ipcMain.emit('config-file-changed');
+
+    assert.strictEqual(calls, 1);
+  });
+
+  it('logs the first refusal per channel, with the scheme only, and counts the rest silently', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    ipcMain.on(CLASS_3, () => {});
+    ipcMain.on('play-notification-sound', () => {});
+
+    for (let i = 0; i < 5; i += 1) ipcMain.emit(CLASS_3, untrusted, {});
+    ipcMain.emit('play-notification-sound', untrusted, {});
+
+    assert.strictEqual(logger.warnings.length, 2);
+    assert.ok(logger.warnings[0][0].includes(CLASS_3));
+    assert.deepStrictEqual(logger.warnings[0][1], { scheme: 'https' });
+    assert.ok(logger.warnings[1][0].includes('play-notification-sound'));
+    assert.strictEqual(logger.errors.length, 0);
+  });
+
+  it('never logs the sender host, path or query', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    ipcMain.on(CLASS_3, () => {});
+    ipcMain.handle('play-notification-sound', () => {});
+
+    ipcMain.emit(CLASS_3, untrusted, {});
+    ipcMain.invokeHandlers.get('play-notification-sound')(untrusted, {}).catch(() => {});
+
+    const logged = JSON.stringify([logger.warnings, logger.errors]);
+    assert.ok(!logged.includes('sso.corp.example'), logged);
+    assert.ok(!logged.includes('alice'), logged);
+  });
+
+  it('logs the scheme as unknown when the sender frame is gone', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    ipcMain.on(CLASS_3, () => {});
+
+    ipcMain.emit(CLASS_3, { get senderFrame() { throw new Error('disposed'); } }, {});
+
+    assert.deepStrictEqual(logger.warnings[0][1], { scheme: 'unknown' });
+  });
+
+  it('keeps logging unknown-channel rejections at error level every time', () => {
+    const ipcMain = fakeIpcMain();
+    const logger = recordingLogger();
+    installIpcSecurity(ipcMain, logger);
+    ipcMain.on(BLOCKED, () => {});
+
+    ipcMain.emit(BLOCKED, trusted, {});
+    ipcMain.emit(BLOCKED, trusted, {});
+
+    assert.strictEqual(logger.errors.length, 2);
   });
 });

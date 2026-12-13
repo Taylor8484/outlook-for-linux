@@ -30,7 +30,7 @@ function load({ platform = 'linux', enabled = false } = {}) {
 		console: { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} },
 		module,
 		navigator: { credentials },
-		process: { platform },
+		process: { platform, argv: [] },
 		require: createRequire(OVERRIDE_PATH),
 		window: { addEventListener: () => {} },
 	});

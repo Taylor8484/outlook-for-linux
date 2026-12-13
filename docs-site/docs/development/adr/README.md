@@ -2,7 +2,7 @@
 title: "Architecture Decision Records"
 sidebar_position: 1
 type: reference
-last_updated: 2026-09-13
+last_updated: 2026-11-07
 tags: [adr, architecture, decisions]
 ---
 
@@ -42,7 +42,9 @@ Architecture Decision Records capture important architectural decisions along wi
 | [026](026-performance-audit-outcomes.md) | Performance Audit Outcomes | ✅ Accepted | 2026-08-11 | N/A |
 | [028](028-third-party-idp-otc-prefill.md) | One-Time-Code Pre-fill on Third-Party IdPs | ❌ Rejected | 2026-08-19 | N/A |
 | [029](029-config-schema-single-source-of-truth.md) | Configuration Schema as Single Source of Truth | ✅ Accepted | 2026-09-05 | v2.12.0+ |
-| [031](031-ozone-platform-x11-default.md) | Keep the `--ozone-platform=x11` Default on Wayland | ✅ Accepted | 2026-09-05 | N/A |
+| [031](031-ozone-platform-x11-default.md) | Keep the `--ozone-platform=x11` Default on Wayland | 🔄 Superseded by 034 except snap | 2026-09-05 | N/A |
+| [034](034-native-wayland-default.md) | Native Wayland by Default on deb, rpm and integrated AppImage | ✅ Accepted | 2026-10-22 | pending release |
+| [035](035-renderer-trust-boundary.md) | Renderer Trust Boundary with Context Isolation Disabled | ✅ Implemented | 2026-11-07 | pending release |
 
 Versions refer to the teams-for-linux release in which the decision shipped.
 
@@ -64,21 +66,25 @@ Versions refer to the teams-for-linux release in which the decision shipped.
 | [021](021-webauthn-fido2-linux.md) | WebAuthn / FIDO2 Hardware Security Keys | FIDO2 hardware key support on Linux via fido2-tools interception |
 | [024](024-smartcard-pkcs11-pin-dialog.md) | Smartcard PKCS#11 PIN Dialog | PIN collected in a hardened main-process window, never injected into the web app page |
 | [028](028-third-party-idp-otc-prefill.md) | One-Time-Code Pre-fill on Third-Party IdPs | Rejected DOM-based OTC pre-fill for Okta and similar; Electron cannot host a password-manager extension, so contract-backed factors are the answer |
+| [035](035-renderer-trust-boundary.md) | Renderer Trust Boundary with Context Isolation Disabled | Treat the web app window's JavaScript world as page-controlled: `ipcRenderer` stays in preload closures, the main process pins privileged channels to the sender frame, the renderer config carries no credentials, and session permission handlers grant devices only to trusted requesters |
 
 **Key Outcomes:**
 - Support for Microsoft Identity Broker versions ≤ 2.0.1 and > 2.0.1
 - PII sanitization with zero dependencies, UUIDs correlatable for debugging
 - Hardware security keys and smartcards usable on Linux, with secrets kept out of the web app renderer
+- Trust moved out of the shared renderer world (upstream advisories GHSA-3vg9, GHSA-6xpg, GHSA-58j7), with an opt-in navigation lock in front of the preload
 
 ### Linux Desktop & Display Server
 
 | ADR | Title | Summary |
 |-----|-------|---------|
-| [031](031-ozone-platform-x11-default.md) | Keep the `--ozone-platform=x11` Default on Wayland | Ship `--ozone-platform=x11` as the default on deb, rpm and AppImage after upstream attempts to remove it regressed, with concrete reopen triggers recorded |
+| [031](031-ozone-platform-x11-default.md) | Keep the `--ozone-platform=x11` Default on Wayland | Ship `--ozone-platform=x11` as the default on deb, rpm, AppImage and snap; upstream #2506 was reverted the same day as an accidental merge, and upstream #2601 was closed unmerged after a regression, with concrete reopen triggers recorded. Superseded by 034 except snap |
+| [034](034-native-wayland-default.md) | Native Wayland by Default on deb, rpm and integrated AppImage | Drop the packaged `--ozone-platform=x11` on deb, rpm and AppImage on the Electron 44 baseline; snap keeps it. Answers ADR-031's reopen triggers and names the GNOME multi-monitor case as the open risk |
 
 **Key Outcomes:**
-- Predictable default rendering path across the `.desktop`-launched formats
+- deb, rpm and integrated AppImage follow the session backend, like the tar.gz; the snap keeps `--ozone-platform=x11`
 - `electronCLIFlags` cannot override the flag; only a genuine command-line or `.desktop` override can
+- Upstream's ADR-016 test matrix, GNOME and KDE two-monitor checks all passed on the PR build; Enterprise Linux 8 (GTK 3.22) needs the documented `.desktop` override
 
 ### Testing & Quality
 
@@ -308,19 +314,16 @@ When referencing code in ADRs:
 
 ## ADR Statistics
 
-- **Total ADRs**: 16
-- **Implemented**: 9
-- **Accepted**: 4
-- **Proposed**: 0
-- **Rejected**: 2
-- **Superseded**: 1
-- **Topics covered**: 8 (Authentication & Security, Linux Desktop & Display Server, Testing & Quality, Performance, Documentation & Standards, Release Process & Automation, UI Features, Distribution & Packaging)
+The Status Overview table above is the single source of truth for how many records exist and where each stands; counts are not repeated here so they cannot drift. The topics are the sections under By Topic.
+
+## Research Notes
+
+Active investigations live in `docs-site/docs/development/research/` while they are open, as plain markdown with a date, scope and recommendation. Once the question is decided, whether the feature shipped, was rejected or is parked, the decision moves into an ADR (new or updated) and the research document is deleted; the ADR's Related section names the deleted file so `git log --all -- <path>` recovers the full investigation. The directory does not exist while nothing is open, which has been the case since 2026-09; recreate it for the next spike.
 
 ## Related Documentation
 
 - **Contributing Guide**: [Development Guidelines](../contributing.md)
 - **Module Documentation**: [Module Index](../module-index.md)
-- **Research Documents**: [Research Index](../research/README.md)
 - **Development Roadmap**: [Future Plans](../plan/roadmap.md)
 - **Configuration Reference**: [Configuration Options](../../configuration.md)
 

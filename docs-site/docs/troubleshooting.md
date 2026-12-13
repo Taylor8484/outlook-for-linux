@@ -12,8 +12,9 @@ Outlook for Linux is based on teams-for-linux, so some of the fixes below were f
 
 - **Cache Issues**: Clear cache directories (see [Configuration](configuration.md) for the cache management options)
 - **Login Problems**: Clear stored data and cache
-- **Notification Issues**: Check `notificationMethod` in config
+- **Notification Issues**: Check `notifications.method` in config
 - **Rendering Issues**: Check `performance.disableGpu` and the `--ozone-platform` flag
+
 - **Installation**: Use clean install and clear previous data
 
 ## Performance Tuning
@@ -79,13 +80,19 @@ When the app feels slow or heavy, a handful of configuration options are the fir
 
 **Solutions/Workarounds:**
 
-1.  **Clear Fontconfig Cache:**
+1.  **Clear Fontconfig Cache:** quit the app, run the commands below, then start it again.
     ```bash
-    sudo rm /var/cache/fontconfig/*
+    rm -rf ~/snap/outlook-for-linux/common/.cache/fontconfig
     rm ~/.cache/fontconfig/*
+    sudo rm /var/cache/fontconfig/*
     fc-cache -r
     ```
-    This issue is related to the fontconfig cache. The above commands will clear it.
+    The first line only applies to the snap, which keeps its own fontconfig cache under `~/snap/outlook-for-linux/common/.cache`.
+
+    :::note
+    Versions with the build-time snap launcher patch (upstream #3092) isolate the fontconfig cache automatically. The manual commands above serve as a workaround for older versions.
+    :::
+
 
 ---
 
@@ -141,7 +148,7 @@ Unsetting the `XDG_CURRENT_DESKTOP` environment variable for the app restores th
    sudo sed -i 's|^Exec=|Exec=env -u XDG_CURRENT_DESKTOP |' /usr/local/share/applications/outlook-for-linux.desktop
    ```
 
-Both locations sit ahead of `/usr/share/applications` in `XDG_DATA_DIRS`, so they shadow the packaged entry and are not touched by `apt upgrade`. The override keeps the default `--ozone-platform=x11` flag intact.
+Both locations sit ahead of `/usr/share/applications` in `XDG_DATA_DIRS`, so they shadow the packaged entry and are not touched by `apt upgrade`. The override keeps the rest of the `Exec=` line intact.
 
 **Note:** `XDG_CURRENT_DESKTOP` also drives the xdg desktop portals (file pickers) and GTK theming, so only unset it where you actually need the tray. The icon may also come up generic rather than the app logo.
 
@@ -172,7 +179,20 @@ Both locations sit ahead of `/usr/share/applications` in `XDG_DATA_DIRS`, so the
     *   Ensure your internet connection is stable.
     *   If you are behind a corporate proxy, ensure it is correctly configured (system settings or the `proxyServer` option) and that Outlook for Linux can reach `outlook.office.com` and `login.microsoftonline.com` through it.
 
+#### Issue: "Okta FastPass requires network permission"
+
+**Description:** Signing in through Okta shows "Unable to sign in. The browser is blocking communication with Okta Verify", even though Okta Verify is running.
+
+**Cause:** FastPass reaches Okta Verify over `localhost`. Chromium asks the app before a public page may do that, and Outlook for Linux only says yes for Outlook and Microsoft sign-in pages. Run the app from a terminal to confirm: the log shows `[PERMISSIONS] Denied permission for an untrusted origin { permission: 'loopback-network' ... }` with a hint naming the option below.
+
+**Solution:** Add your Okta sign-in origin to `auth.allowLoopbackFor` in `config.json` and restart ([details](configuration.md#okta-fastpass-and-other-local-sign-in-apps)):
+
+```json
+{ "auth": { "allowLoopbackFor": ["https://yourorg.okta.com"] } }
+```
+
 #### Issue: OAuth services require internal Electron window
+
 
 **Description:** Some OAuth services require that authentication windows open inside Electron, but by default Outlook for Linux opens links in an external browser.
 
@@ -229,6 +249,31 @@ in `ERR_CONNECTION_CLOSED` for the main frame.
 
 ---
 
+#### Issue: Outlook never loads and the log repeats `ERR_FAILED (-2)`
+
+**Description:** The window never shows Outlook, even though the network works and other
+browsers can open `https://outlook.office.com/mail/`. The log repeats lines such as
+`[CONNECTION] Main frame failed to load: ERR_FAILED (code: -2)` every second or so. Starting
+with a fresh profile loads Outlook normally.
+
+**Potential Causes:**
+*   A service worker that an earlier Outlook session saved in the profile is broken. It
+    intercepts every page load and fails it, so reloading only hands the request back to the
+    same worker.
+
+**Solutions/Workarounds:**
+
+1.  **Update the app.** Current versions clear the saved service workers once after this
+    failure and retry, which keeps you signed in.
+
+2.  **On older versions**, quit Outlook for Linux and delete only the
+    `Partitions/outlook-4-linux/Service Worker` directory inside the profile:
+    `~/.config/outlook-for-linux/` (packaged builds) or
+    `~/snap/outlook-for-linux/current/.config/outlook-for-linux/` (Snap). Cookies and local
+    storage are kept, so you stay signed in. Deleting `Cache` alone does not help.
+
+---
+
 #### Issue: Third-Party SSO Login Fails (e.g. Symantec VIP)
 
 **Description:** Users with third-party SSO providers like Symantec VIP see a broken or blank login page. Console logs may show `EvalError` or Content Security Policy violations referencing `strict-dynamic` or `nonce-` directives.
@@ -251,13 +296,18 @@ The app automatically strips report-only CSP headers from third-party sign-in pa
 2. Change your default sign-in method in a web browser: open [mysignins.microsoft.com](https://mysignins.microsoft.com), go to **Security info**, and choose **Change default sign-in method**. Then press F5 in the app and sign in again.
 3. If you sign in with a hardware security key (YubiKey and similar), enable security key support as described in the next issue.
 
-Passkeys kept on a phone or in Windows Hello cannot be used from this app on Linux; use another method such as the Authenticator app, a password, or a hardware security key.
+When nothing would answer the request (security key support off, or on but with `fido2-tools` missing, and no FIDO key plugged in), the app also hides WebAuthn from the page, so a top-level sign-in page offers its other methods straight away. With a key plugged in when the window opens, Electron's native WebAuthn handles it, which works for user-verifying (biometric) keys with no PIN prompt. The snap keeps hiding WebAuthn because it cannot reach USB keys.
+
+If every other way of signing in leads back to this step, your organization only accepts a passkey or a security key (a Conditional Access policy that requires phishing-resistant MFA). A USB security key registered on the account, with `auth.webauthn.enabled`, can get you past it. A passkey on a phone (the QR code flow) works through the experimental browser backend (`auth.webauthn.backend: "browser"`), which hands the request to a local Chrome, Edge, Chromium, Brave or Vivaldi; see [Configuration](configuration.md). Passkeys kept in Windows Hello cannot be used from this app on Linux.
+
+If you start the app with `--user-data-dir`, put `config.json` in that directory, not in `~/.config/outlook-for-linux`.
 
 #### Issue: Security Key (FIDO2 / WebAuthn) sign-in fails on Linux
 
 **Description:** When signing in with a hardware security key (YubiKey, SoloKeys, Nitrokey, Feitian, etc.) on Linux, the login page spins indefinitely, shows an error, or no PIN dialog appears.
 
-**Cause:** Electron and Chromium on Linux do not ship a native FIDO2 authenticator backend (tracked upstream in [electron/electron#24573](https://github.com/electron/electron/issues/24573)). Outlook for Linux ships an opt-in beta that routes `navigator.credentials` through the `fido2-tools` command-line suite, which talks to the security key over `/dev/hidraw*`.
+**Cause:** Electron and Chromium on Linux do not ship a native FIDO2 authenticator backend (tracked upstream in [electron/electron#24573](https://github.com/electron/electron/issues/24573); as of Electron 44 there is still no PIN entry, no phone flow and no cancel prompt on Linux). Outlook for Linux ships an opt-in beta that routes `navigator.credentials` through the `fido2-tools` command-line suite, which talks to the security key over `/dev/hidraw*`.
+
 
 **Solutions/Workarounds:**
 
@@ -278,7 +328,7 @@ Passkeys kept on a phone or in Windows Hello cannot be used from this app on Lin
     }
     ```
 
-3. Plug your key in **before** triggering sign-in. The v1 implementation uses the first connected FIDO2 device. If you see a "No FIDO2 hardware device found" error, the key was not detected.
+3. If no key is plugged in when sign-in starts, an "Insert your security key" prompt waits for one and sign-in continues on its own once it is detected. The v1 implementation uses the first connected FIDO2 device.
 
 4. Verify the key is visible to libfido2 from a terminal: `fido2-token -L`. If this says "permission denied" on `/dev/hidraw*`, your user is not in the correct group. libfido2 typically ships a udev rule; if it did not install or is missing, add your user to the group your distribution uses for HID access (often `plugdev` on Debian/Ubuntu, or install `libfido2-udev` if your package manager has it). Replug the key after fixing group membership.
 
@@ -347,7 +397,8 @@ Replace `<your-chrome-version>` with the Chrome version Outlook for Linux report
 **Solutions/Workarounds:**
 
 1.  **Check Outlook's settings:** make sure desktop notifications are enabled under Settings → General → Notifications in Outlook on the web.
-2.  **Check Configuration:** Please refer to the `notificationMethod`, and other notification settings, in the [Configuration Documentation](configuration.md) for more information.
+2.  **Check Configuration:** Please refer to the `notifications.method`, and other notification settings, in the [Configuration Documentation](configuration.md) for more information.
+
 
 ---
 
@@ -365,8 +416,7 @@ Replace `<your-chrome-version>` with the Chrome version Outlook for Linux report
 
     ```json
     {
-      "notificationMethod": "electron",
-      "notifications": { "timeoutType": "never" }
+      "notifications": { "method": "electron", "timeoutType": "never" }
     }
     ```
 
@@ -375,7 +425,10 @@ Replace `<your-chrome-version>` with the Chrome version Outlook for Linux report
 ### Wayland & Display Issues
 
 :::info Default Behavior
-Outlook for Linux currently launches with --ozone-platform=x11 by default on all Linux packaging formats. If you are on a Wayland session and want native Wayland, override on the command line or in your .desktop file with --ozone-platform=wayland.
+From this release ([ADR-034](development/adr/034-native-wayland-default.md)), the deb, rpm and AppImage packages ship no `--ozone-platform` flag; earlier releases forced X11. Without the flag, Chromium picks the backend per session: native Wayland on a Wayland session, X11 otherwise. The snap still launches with `--ozone-platform=x11`. To force a backend, pass `--ozone-platform=x11` or `--ozone-platform=wayland` on the command line or in your `.desktop` file.
+
+If you had `wayland.xwaylandOptimizations` enabled on an earlier release, it only applies when the app runs under XWayland, which it no longer does by default: add `--ozone-platform=x11` to your `Exec=` line to keep it.
+
 :::
 
 #### Issue: Blank or black window on Wayland
@@ -388,9 +441,24 @@ Outlook for Linux currently launches with --ozone-platform=x11 by default on all
     ```bash
     outlook-for-linux --ozone-platform=x11
     ```
-2. **Confirm the default sticks:** `--ozone-platform=x11` is the shipped default. If you have previously edited your `.desktop` file, ensure the `Exec=` line still includes `--ozone-platform=x11`.
+2. **Edit your `.desktop` file** to make the override permanent by adding `--ozone-platform=x11` to the `Exec=` line. Copy it to `~/.local/share/applications/` first so a package update does not overwrite it.
 
-See [ADR 031](./development/adr/031-ozone-platform-x11-default.md) for why X11 remains the default.
+See [ADR-034](./development/adr/034-native-wayland-default.md) for why native Wayland is now the default, and [ADR-031](./development/adr/031-ozone-platform-x11-default.md) for the earlier X11 default.
+
+#### Issue: Crash on launch on RHEL 8, Rocky 8 or AlmaLinux 8 (Wayland session)
+
+**Description:** On Enterprise Linux 8 with a Wayland session, the app segfaults within a second of launch, before any window appears. EL8 ships GTK 3.22 and GNOME 3.32, and Chromium's GTK integration creates a widget before GDK has a Wayland display open, which that GTK version does not guard. GTK 3.24 (EL9 and every current distro) handles it. From this release ([ADR-034](development/adr/034-native-wayland-default.md)), the deb, rpm and AppImage no longer ship `--ozone-platform=x11`, so an EL8 install of that release or later launched from the app grid hits this crash; earlier releases still force X11 and start normally. The same applies to a directly run AppImage or tar.gz on any release.
+
+**Solutions/Workarounds:**
+
+1. **Run under XWayland** by putting the flag on a copy of the desktop file, which survives package upgrades:
+    ```bash
+    cp /usr/share/applications/outlook-for-linux.desktop ~/.local/share/applications/ && sed -i 's|^Exec=outlook-for-linux|Exec=outlook-for-linux --ozone-platform=x11|' ~/.local/share/applications/outlook-for-linux.desktop
+    ```
+    For a directly run AppImage, pass `--ozone-platform=x11` on the command line instead.
+2. Only the real process command line or the `Exec=` line works. `electronCLIFlags` in `config.json`, `ELECTRON_OZONE_PLATFORM_HINT=x11` and `GDK_BACKEND=x11` are all read too late or not at all, and `--disable-gpu` does not help.
+
+**Related upstream PR:** [teams-for-linux #3129](https://github.com/IsmaelMartinez/teams-for-linux/pull/3129)
 
 #### Issue: Maximized window has gaps or resizes on focus loss
 
@@ -399,6 +467,7 @@ See [ADR 031](./development/adr/031-ozone-platform-x11-default.md) for why X11 r
 **Solutions/Workarounds:**
 
 1. **Force X11 mode** with `--ozone-platform=x11` to avoid Wayland window management regressions.
+2. If this still happens on a release that runs native Wayland by default, please report it with your desktop, compositor and monitor layout: the native Wayland default depends on these reports.
 
 #### Issue: Blurry UI or fonts with fractional scaling on Wayland
 
@@ -409,11 +478,11 @@ See [ADR 031](./development/adr/031-ozone-platform-x11-default.md) for why X11 r
 
 **Solutions/Workarounds:**
 
-1. **Override to native Wayland mode** (if you don't experience other Wayland bugs):
+1. **Check you are not forcing X11.** From the first release that includes [ADR-034](development/adr/034-native-wayland-default.md), the deb, rpm and AppImage run native Wayland on a Wayland session unless a `.desktop` edit or command line still passes `--ozone-platform=x11`. The snap always runs under XWayland.
+2. **Override to native Wayland mode** where it is still forced:
     ```bash
     outlook-for-linux --ozone-platform=wayland
     ```
-2. **Edit your `.desktop` file** to make the override permanent. Replace `--ozone-platform=x11` with `--ozone-platform=wayland` in the `Exec=` line.
 
 #### Issue: Sluggish scrolling or rendering on Wayland
 
