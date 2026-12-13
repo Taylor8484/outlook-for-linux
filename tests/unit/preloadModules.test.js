@@ -54,3 +54,57 @@ describe('preload.js modules passing ipcRenderer', () => {
 		assert.doesNotMatch(source, /for \(const module of modules\)/);
 	});
 });
+
+// The Outlook window runs the preload in the page's own JavaScript world, and
+// Node passes `require` to every module as an argument of the function it
+// wraps the file in. A sloppy-mode module that calls a shared built-in at its
+// top level hands that function to page script through `caller` (and through
+// V8's CallSite.getFunction), and with it `require`: code execution outside
+// the renderer. It was reproduced through `new WeakMap()` at the top of
+// tools/shortcuts.js, which is loaded after page script has run. Strict mode
+// closes both routes, so every module the preload can load must be strict.
+describe('every module the preload loads is strict mode', () => {
+	const { existsSync } = require('node:fs');
+	const { dirname, relative } = require('node:path');
+	const APP_ROOT = join(__dirname, '..', '..', 'app');
+	const STRICT = /^(\s*(\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*\s*["']use strict["'];/;
+
+	// Static requires and the `path:` entries of the preload's module list.
+	const LOCAL_MODULE = /(?:require\(\s*|\bpath:\s*)["'](\.{1,2}\/[^"']+)["']/g;
+
+	function resolveModule(fromFile, request) {
+		const base = join(dirname(fromFile), request);
+		return [base, `${base}.js`, join(base, 'index.js')].find((p) => existsSync(p) && p.endsWith('.js'));
+	}
+
+	function collect(file, seen = new Set()) {
+		if (seen.has(file)) return seen;
+		seen.add(file);
+		for (const [, request] of readFileSync(file, 'utf8').matchAll(LOCAL_MODULE)) {
+			const resolved = resolveModule(file, request);
+			assert.ok(resolved, `${relative(APP_ROOT, file)} requires ${request}, which was not found`);
+			collect(resolved, seen);
+		}
+		return seen;
+	}
+
+	const modules = [...collect(PRELOAD_PATH)];
+
+	it('finds the modules behind the preload', () => {
+		const names = modules.map((file) => relative(APP_ROOT, file));
+		for (const expected of ['browser/tools/shortcuts.js', 'browser/tools/trayIconChooser.js', 'helpers/teamsHosts.js', 'webauthn/backendStatus.js']) {
+			assert.ok(names.includes(expected), `${expected} is missing from the walked module graph`);
+		}
+	});
+
+	for (const file of modules) {
+		it(`${relative(APP_ROOT, file)} starts with "use strict"`, () => {
+			assert.match(
+				readFileSync(file, 'utf8'),
+				STRICT,
+				'A sloppy-mode module loaded by the preload exposes Node\'s `require` to page script. ' +
+					'Put "use strict"; first in the file.'
+			);
+		});
+	}
+});

@@ -1,3 +1,6 @@
+const { X509Certificate } = require("node:crypto");
+const net = require("node:net");
+
 /**
  * Handles certificate validation errors for corporate environments with custom CAs.
  * This allows Teams to work in enterprise networks with self-signed or custom
@@ -12,21 +15,25 @@
  */
 exports.onAppCertificateError = function onAppCertificateError(arg) {
   if (arg.error === "net::ERR_CERT_AUTHORITY_INVALID") {
-    let unknownIssuerCert = getCertIssuer(arg.certificate);
     const fingerprints = arg.config.customCACertsFingerprints || [];
-    if (
-      fingerprints.includes(
-        unknownIssuerCert.fingerprint
-      )
-    ) {
+    // The chain is checked here, link by link: Electron links the certificates
+    // the server sent by issuer name only, so a matching fingerprint somewhere
+    // above the leaf says nothing about who signed the leaf.
+    if (isIssuedByAllowlistedAuthority(arg.certificate, fingerprints, hostnameOf(arg.url))) {
       arg.event.preventDefault();
       arg.callback(true);
     } else {
       console.error("[CERT] Certificate authority not in allowlist for request");
-      console.error(
-        "[CERT] To trust this certificate, add the following fingerprint to auth.customCACertificateFingerprints in config: " +
-          unknownIssuerCert.fingerprint
-      );
+      // Only for a chain that could become acceptable: a hint to trust a chain
+      // that fails its own signatures or names another host would help an
+      // interceptor more than the user.
+      const unknownIssuerCert = getCertIssuer(arg.certificate);
+      if (isIssuedByAllowlistedAuthority(arg.certificate, [unknownIssuerCert.fingerprint], hostnameOf(arg.url))) {
+        console.error(
+          "[CERT] To trust this certificate, add the following fingerprint to auth.customCACertificateFingerprints in config: " +
+            unknownIssuerCert.fingerprint
+        );
+      }
       arg.callback(false);
     }
   } else {
@@ -58,11 +65,14 @@ const VERIFY_USE_CHROMIUM_RESULT = -3;
  * Chromium for anything that is not an untrusted-authority failure, so this can
  * only ever accept a certificate the user explicitly allowlisted.
  *
- * Known limitation: accepting overrides Chromium's whole verification for that
- * connection, including hostname matching, and a name mismatch is masked by the
- * authority error because it ranks lower in MapCertStatusToNetError. Trusting the
- * CA through the NSS database keeps hostname checking intact and remains the
- * stricter option; see docs-site/docs/certificate.md.
+ * Accepting overrides Chromium's whole verification for that connection, and
+ * Chromium reports only its most serious error, so everything it would have
+ * checked below the authority error has to be checked here: the signatures along
+ * the chain, the validity dates and the host name (isIssuedByAllowlistedAuthority).
+ * Known limitation: name constraints, path length, key usage and revocation are
+ * not checked. Trusting the CA through the NSS database keeps all of
+ * Chromium's verification and remains the stricter option; see
+ * docs-site/docs/certificate.md.
  *
  * @param {Object} config - App configuration containing customCACertsFingerprints
  * @param {Electron.App} app - Electron app, used to catch sessions as they are created
@@ -83,6 +93,7 @@ exports.installCertificateVerifyProc = function installCertificateVerifyProc(
   // misconfiguration is still visible without flooding the log.
   let warnedOutOfDate = false;
   let warnedNotInAllowlist = false;
+  let warnedNotIssued = false;
 
   const verifyProc = (request, callback) => {
     if (request.verificationResult === "OK") {
@@ -95,10 +106,10 @@ exports.installCertificateVerifyProc = function installCertificateVerifyProc(
       return;
     }
 
-    // validatedCertificate, not certificate. The latter is the chain the server
-    // sent, and Electron links it positionally without checking that each entry
-    // signed the one below, so anyone able to intercept the connection can append
-    // an allowlisted CA's public certificate to a chain it never issued.
+    // Neither chain Electron reports is proof of anything once verification
+    // has failed: both are linked by issuer name, so anyone able to intercept
+    // the connection can append an allowlisted CA's public certificate to a
+    // chain it never issued. The signatures are checked here instead.
     const chain = getChain(request.validatedCertificate);
 
     if (chain.some((cert) => fingerprints.includes(cert.fingerprint))) {
@@ -110,6 +121,16 @@ exports.installCertificateVerifyProc = function installCertificateVerifyProc(
         if (!warnedOutOfDate) {
           warnedOutOfDate = true;
           console.error("[CERT] Allowlisted authority presented an out-of-date certificate");
+        }
+        callback(VERIFY_USE_CHROMIUM_RESULT);
+        return;
+      }
+      if (!isIssuedByAllowlistedAuthority(request.validatedCertificate, fingerprints, request.hostname)) {
+        if (!warnedNotIssued) {
+          warnedNotIssued = true;
+          console.error(
+            "[CERT] Refused a certificate that names an allowlisted authority but was not issued by it for this host",
+          );
         }
         callback(VERIFY_USE_CHROMIUM_RESULT);
         return;
@@ -161,11 +182,10 @@ function isUntrustedAuthority(request) {
 /**
  * Collects every certificate in a chain.
  *
- * Call this with request.validatedCertificate, which is the path Chromium built
- * and signature-checked. Every entry in it genuinely issued the one below, so
- * matching any of them is as deliberate as matching the root. That matters
- * because an intercepting proxy often serves an incomplete chain, in which case
- * the root is absent and matching only the root would never succeed.
+ * The entries are linked by issuer name only, so a fingerprint found here is a
+ * claim, not proof: isIssuedByAllowlistedAuthority checks the signatures. Any
+ * entry may be allowlisted, not just the root, because an intercepting proxy
+ * often serves an incomplete chain in which the root is absent.
  *
  * @param {Electron.Certificate} cert - Leaf certificate
  * @returns {Electron.Certificate[]} Certificates, leaf first
@@ -213,3 +233,74 @@ function getCertIssuer(cert) {
   }
   return cert;
 }
+
+/**
+ * Host name of a URL, without the brackets of an IPv6 literal.
+ * @param {string} url
+ * @returns {string|null}
+ */
+function hostnameOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return null;
+  }
+}
+
+function toX509(cert) {
+  return new X509Certificate(cert.data);
+}
+
+function namesHost(leaf, hostname) {
+  if (typeof hostname !== "string" || hostname === "") return false;
+  return net.isIP(hostname) !== 0
+    ? leaf.checkIP(hostname) !== undefined
+    : leaf.checkHost(hostname) !== undefined;
+}
+
+/**
+ * Whether a server certificate was really issued, for this host, by a
+ * certificate the user allowlisted.
+ *
+ * Walks from the leaf to the nearest allowlisted certificate and requires at
+ * every step that the upper certificate's key signed the lower one. Every
+ * certificate on that path must be within its validity dates, every one
+ * between the leaf and the allowlisted certificate must be a CA, and the leaf
+ * must name the host. An allowlisted leaf (a pinned self-signed server
+ * certificate) has no path to check but must still name the host. Anything
+ * that cannot be parsed or checked is refused.
+ *
+ * @param {Electron.Certificate} leafCert - leaf of a chain linked by issuerCert
+ * @param {string[]} fingerprints - allowlisted `sha256/<base64>` fingerprints
+ * @param {string|null} hostname - host the connection is for
+ * @returns {boolean}
+ */
+function isIssuedByAllowlistedAuthority(leafCert, fingerprints, hostname) {
+  try {
+    const chain = getChain(leafCert);
+    const anchorIndex = chain.findIndex((cert) => fingerprints.includes(cert.fingerprint));
+    if (anchorIndex === -1) return false;
+
+    const path = chain.slice(0, anchorIndex + 1);
+    if (!path.every(isCurrentlyValid)) return false;
+
+    const parsed = path.map(toX509);
+    // The fingerprint Electron reports is checked against the bytes, so the
+    // allowlist decision rests on the certificate that is actually verified.
+    const anchorFingerprint = "sha256/" + Buffer.from(parsed[anchorIndex].fingerprint256.replaceAll(":", ""), "hex").toString("base64");
+    if (!fingerprints.includes(anchorFingerprint)) return false;
+
+    for (let i = 0; i < anchorIndex; i++) {
+      const issuer = parsed[i + 1];
+      // The allowlisted certificate is trusted as an issuer by the user's own
+      // choice; anything below it must be marked as a CA.
+      if (i + 1 < anchorIndex && !issuer.ca) return false;
+      if (!parsed[i].checkIssued(issuer) || !parsed[i].verify(issuer.publicKey)) return false;
+    }
+    return namesHost(parsed[0], hostname);
+  } catch {
+    return false;
+  }
+}
+
+exports.isIssuedByAllowlistedAuthority = isIssuedByAllowlistedAuthority;
