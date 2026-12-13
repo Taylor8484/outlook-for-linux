@@ -9,11 +9,24 @@ Outlook for Linux is distributed as packages on GitHub Releases, and can also be
 ## Download from GitHub Releases
 
 1. Go to [GitHub Releases](https://github.com/Taylor8484/outlook-for-linux/releases)
-2. Download the package for your system. Builds are published for x64, arm64, and armv7l:
+2. Download the package for your system. Builds are published for x64 and arm64:
    - **deb**: Debian, Ubuntu, and derivatives
    - **rpm**: Fedora, RHEL, openSUSE, and derivatives
    - **AppImage**: runs on most distributions without installation
    - **tar.gz**: portable archive
+
+### Verify a Download
+
+Each file on a release page shows its SHA-256 digest next to the file name, so you can compare it with the output of `sha256sum` on the file you downloaded. For a stronger check, the deb, rpm, AppImage and tar.gz files are also covered by a build provenance attestation. With the [GitHub CLI](https://cli.github.com/) installed, this command confirms the file was built by this repository's build workflow from the `develop-outlook` branch and has not changed since:
+
+```bash
+gh attestation verify outlook-for-linux_*.deb \
+  --repo Taylor8484/outlook-for-linux \
+  --signer-workflow Taylor8484/outlook-for-linux/.github/workflows/build.yml \
+  --source-ref refs/heads/develop-outlook
+```
+
+`--repo` alone would accept a file attested by any workflow or branch of the repository; the two extra flags tie the check to the release pipeline. Attestations exist only for releases built after this check was added, so older releases will not verify. The snap package is built by a separate workflow and is not covered.
 
 ### Debian/Ubuntu (.deb)
 
@@ -47,6 +60,10 @@ chmod +x outlook-for-linux-*.AppImage
 The AppImage build includes an auto-updater that checks GitHub Releases for newer versions and asks before installing one. The deb, rpm, and tar.gz packages do not update themselves; download the new release when one is published.
 
 For desktop menu entries, use [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) or [Gear Lever](https://github.com/mijorus/gearlever).
+:::
+
+:::note FUSE requirement
+The AppImage uses the static AppImage runtime, so `libfuse2` is not needed. It still mounts itself through FUSE, which needs the `fusermount` or `fusermount3` command (the `fuse` or `fuse3` package; most desktop distributions install one). Where FUSE is not available at all, such as in some containers, run it with `./outlook-for-linux-*.AppImage --appimage-extract-and-run`.
 :::
 
 ### Portable Installation (tar.gz)
@@ -158,7 +175,8 @@ See [Multiple Instances](multiple-instances.md) for detailed setup.
 
 ```bash
 # Enable debug logging
-outlook-for-linux --logConfig='{"level":"debug"}'
+outlook-for-linux --logConfig.transports.console.level=debug
+
 
 # Show Electron logging on the console
 ELECTRON_ENABLE_LOGGING=true outlook-for-linux

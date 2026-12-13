@@ -17,7 +17,7 @@
  * prints MaxListenersExceededWarning at the eleventh.
  */
 
-const { validateIpcChannel } = require("./ipcValidator");
+const { validateIpcChannel, isSenderAllowed } = require("./ipcValidator");
 
 /**
  * Install the allowlist check on an ipcMain-like emitter.
@@ -26,12 +26,15 @@ const { validateIpcChannel } = require("./ipcValidator");
  * startup; calling it twice would double-wrap every registration.
  *
  * @param {import("electron").IpcMain} ipcMain
- * @param {{ error: Function }} [logger] - defaults to console
+ * @param {{ error: Function, warn: Function }} [logger] - defaults to console
+ * @param {(url: string) => boolean} [isTrustedPage] - the rule for channels
+ *   that answer trusted web pages (see ipcValidator.js); resolved on every
+ *   message, so it may read state that appears after installation. Without it
+ *   only the static rule applies.
  */
-function installIpcSecurity(ipcMain, logger = console) {
+function installIpcSecurity(ipcMain, logger = console, isTrustedPage = undefined) {
   const originalHandle = ipcMain.handle.bind(ipcMain);
   const originalOn = ipcMain.on.bind(ipcMain);
-  const originalOnce = ipcMain.once.bind(ipcMain);
   const originalRemoveListener = ipcMain.removeListener.bind(ipcMain);
   const originalRemoveAllListeners = ipcMain.removeAllListeners.bind(ipcMain);
 
@@ -84,15 +87,72 @@ function installIpcSecurity(ipcMain, logger = console) {
     if (index !== -1) registered.splice(index, 1);
   }
 
-  function isAllowed(channel, args, kind) {
-    if (validateIpcChannel(channel, args.length > 0 ? args[0] : null)) return true;
-    logger.error(`[IPC Security] Rejected ${kind} for channel: ${channel}`);
-    return false;
+  // Channel -> number of sender refusals. Refusals are routine on a sign-in
+  // page (the preload's tools still call their channels there), so only the
+  // first one per channel is logged and the rest are counted silently.
+  const senderRefusals = new Map();
+
+  // A scheme only: the host of a sign-in page identifies the user's employer.
+  function senderScheme(event) {
+    try {
+      return new URL(event.senderFrame.url).protocol.slice(0, -1);
+    } catch {
+      return "unknown";
+    }
+  }
+
+  function noteSenderRefusal(channel, kind, event) {
+    const count = senderRefusals.get(channel) ?? 0;
+    senderRefusals.set(channel, count + 1);
+    if (count === 0) {
+      logger.warn(`[IPC Security] Rejected ${kind} from an untrusted sender for channel: ${channel}`, {
+        scheme: senderScheme(event),
+      });
+    }
+  }
+
+  function isAllowed(channel, event, args, kind) {
+    if (!validateIpcChannel(channel, args.length > 0 ? args[0] : null)) {
+      logger.error(`[IPC Security] Rejected ${kind} for channel: ${channel}`);
+      return false;
+    }
+    if (!isSenderAllowed(channel, event, isTrustedPage)) {
+      noteSenderRefusal(channel, kind, event);
+      return false;
+    }
+    return true;
+  }
+
+  // An event listener has no caller to report to, so anything it throws (or a
+  // promise it returns that rejects) would reach the process-wide handlers in
+  // app/index.js, which exit the app. A renderer message with an unexpected
+  // shape must not be able to do that, so the failure is logged and dropped.
+  // `handle` needs none of this: Electron sends a rejection back to the caller.
+  // Only the error's name and code are logged: a message or stack can carry
+  // file paths (and so the OS user name) or data taken from the payload.
+  function reportListenerError(channel, error) {
+    logger.error(`[IPC Security] Listener failed for channel: ${channel}`, {
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof error?.code === "string" ? error.code : undefined,
+    });
+  }
+
+  function runListener(channel, handler, event, args) {
+    try {
+      const result = handler(event, ...args);
+      if (typeof result?.catch === "function") {
+        result.catch((error) => reportListenerError(channel, error));
+      }
+      return result;
+    } catch (error) {
+      reportListenerError(channel, error);
+      return undefined;
+    }
   }
 
   ipcMain.handle = (channel, handler) => {
     return originalHandle(channel, (event, ...args) => {
-      if (!isAllowed(channel, args, "handle request")) {
+      if (!isAllowed(channel, event, args, "handle request")) {
         return Promise.reject(new Error(`Unauthorized IPC channel: ${channel}`));
       }
       return handler(event, ...args);
@@ -101,21 +161,24 @@ function installIpcSecurity(ipcMain, logger = console) {
 
   ipcMain.on = (channel, handler) => {
     const entry = remember(channel, handler, (event, ...args) => {
-      if (!isAllowed(channel, args, "event")) return;
-      return handler(event, ...args);
+      if (!isAllowed(channel, event, args, "event")) return;
+      return runListener(channel, handler, event, args);
     });
     return originalOn(channel, entry.wrapper);
   };
 
+  // Registered with the original `on` and removed by hand on the first allowed
+  // event. The emitter's own `once` registers through the wrapped `on` above,
+  // which stores a second wrapper that removeListener(channel, handler) can
+  // never find, so a once() removed before it fired stayed registered.
   ipcMain.once = (channel, handler) => {
     const entry = remember(channel, handler, (event, ...args) => {
-      // The emitter has already dropped this wrapper by the time it runs, so
-      // drop our record of it too rather than leave a stale entry behind.
+      if (!isAllowed(channel, event, args, "event")) return;
+      originalRemoveListener(channel, entry.wrapper);
       forgetEntry(channel, handler, entry);
-      if (!isAllowed(channel, args, "event")) return;
-      return handler(event, ...args);
+      return runListener(channel, handler, event, args);
     });
-    return originalOnce(channel, entry.wrapper);
+    return originalOn(channel, entry.wrapper);
   };
 
   ipcMain.removeListener = (channel, handler) => {

@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.0.x   | :white_check_mark: |
+| 2.x     | :white_check_mark: |
 | < 2.0   | :x:                |
 
 Only the latest release receives security updates. Please upgrade to the latest
@@ -34,7 +34,4 @@ For what personal data the application does and does not handle, see the
 
 ## Security Architecture
 
-For details on the application's security controls (IPC validation, CSP headers,
-PII log sanitization, token encryption), see the
-[Security Architecture](docs-site/docs/development/security-architecture.md)
-documentation.
+For details on the application's security controls (IPC validation, the preload trust boundary, session permission handlers, PII log sanitization) and the risk that remains, see the [Security Architecture](docs-site/docs/development/security-architecture.md) documentation.

@@ -27,7 +27,7 @@ module.exports = {
       appIcon: {
         default: "",
         describe:
-          "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu",
+          "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak",
         type: "string",
         applyMode: "live",
         deprecated: "use tray.icon instead",
@@ -59,6 +59,7 @@ module.exports = {
         describe: "Set auth-server-whitelist value",
         type: "string",
         applyMode: "restart",
+        deprecated: "use auth.serverWhitelist instead",
       },
       chromeUserAgent: {
         default: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`,
@@ -73,6 +74,7 @@ module.exports = {
           "Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate",
         type: "array",
         applyMode: "restart",
+        deprecated: "use auth.customCACertificateFingerprints instead",
       },
       customCSSLocation: {
         default: "",
@@ -128,6 +130,7 @@ module.exports = {
           "Custom Client Certs for corporate authentication (certificate must be in pkcs12 format)",
         type: "string",
         applyMode: "restart",
+        deprecated: "use auth.clientCertificate.path instead",
       },
       clientCertPassword: {
         default: "",
@@ -135,6 +138,7 @@ module.exports = {
           "Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format)",
         type: "string",
         applyMode: "restart",
+        deprecated: "use auth.clientCertificate.password instead",
       },
       closeAppOnCross: {
         default: false,
@@ -149,6 +153,7 @@ module.exports = {
         type: "string",
         choices: ["low", "normal", "critical"],
         applyMode: "live",
+        deprecated: "use notifications.urgency instead",
       },
       defaultURLHandler: {
         default: "",
@@ -211,12 +216,14 @@ module.exports = {
         describe: "A flag to disable all notifications",
         type: "boolean",
         applyMode: "live",
+        deprecated: "use notifications.enabled instead",
       },
       disableNotificationSound: {
         default: false,
         describe: "Disable notification sound",
         type: "boolean",
         applyMode: "live",
+        deprecated: "use notifications.sound.enabled instead",
       },
       disableNotificationWindowFlash: {
         default: false,
@@ -224,6 +231,7 @@ module.exports = {
           "A flag indicates whether to disable window flashing when there is a notification",
         type: "boolean",
         applyMode: "live",
+        deprecated: "use notifications.windowFlash instead",
       },
       notifications: {
         default: {
@@ -231,9 +239,19 @@ module.exports = {
           electron: {
             clickAction: "show",
           },
+          // Inverted renames (ADR-025): each default is the negation of its
+          // flat disable* default, so an untouched config behaves the same.
+          enabled: true,
+          sound: {
+            enabled: true,
+          },
+          windowFlash: true,
+          badgeCountEnabled: true,
+          method: "web",
+          urgency: "normal",
         },
         describe:
-          "Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either).",
+          "Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either). enabled, sound, windowFlash, badgeCountEnabled, method and urgency replace the deprecated disableNotifications, disableNotificationSound, disableNotificationWindowFlash, disableBadgeCount, notificationMethod and defaultNotificationUrgency options; the disable* booleans are inverted, so `disableNotifications: true` becomes `enabled: false`.",
         type: "object",
         fields: {
           "timeoutType": {
@@ -248,6 +266,32 @@ module.exports = {
               "What clicking an Electron notification does (notificationMethod `electron` only): `show` reveals the window and lets Outlook open the item the notification came from (default), `restore` also un-minimises and focuses it (helps on GNOME), `none` does nothing at all.",
             choices: ["show", "restore", "none"],
           },
+          "enabled": {
+            type: "boolean",
+            describe: "Show notifications; set false to disable all notifications",
+          },
+          "sound.enabled": {
+            type: "boolean",
+            describe: "Play the notification sound",
+          },
+          "windowFlash": {
+            type: "boolean",
+            describe: "Flash the window when there is a notification",
+          },
+          "badgeCountEnabled": {
+            type: "boolean",
+            describe: "Show the badge counter on the taskbar/dock icon",
+          },
+          "method": {
+            type: "string",
+            describe: "Notification method to be used by the application (web/electron/custom)",
+            choices: ["web", "electron", "custom"],
+          },
+          "urgency": {
+            type: "string",
+            describe: "Default urgency for new notifications (low/normal/critical)",
+            choices: ["low", "normal", "critical"],
+          },
         },
         applyMode: "restart",
       },
@@ -257,11 +301,12 @@ module.exports = {
           "A flag indicates whether to disable the badge counter on the taskbar/dock icon",
         type: "boolean",
         applyMode: "live",
+        deprecated: "use notifications.badgeCountEnabled instead",
       },
       disableGlobalShortcuts: {
         default: [],
         describe:
-          "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use",
+          "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use",
         type: "array",
         applyMode: "restart",
         deprecated: "use shortcuts.disableWhileFocused instead",
@@ -305,6 +350,9 @@ module.exports = {
             file: {
               level: false,
             },
+            ipc: {
+              level: false,
+            },
           },
         },
         describe:
@@ -320,6 +368,11 @@ module.exports = {
             type: "string|boolean",
             describe:
               "electron-log level for the file transport (error/warn/info/verbose/debug/silly); false (the default) disables file logging.",
+          },
+          "transports.ipc.level": {
+            type: "string|boolean",
+            describe:
+              "electron-log level for the IPC transport (error/warn/info/verbose/debug/silly); false (the default) disables forwarding main-process logs to renderer DevTools.",
           },
         },
         applyMode: "restart",
@@ -354,10 +407,21 @@ module.exports = {
         type: "string",
         choices: ["web", "electron", "custom"],
         applyMode: "restart",
+        deprecated: "use notifications.method instead",
       },
       customNotification: {
         default: {
           toastDuration: 5000,
+          width: 360,
+          height: 110,
+          position: "bottomRight",
+          margin: 0,
+          backgroundColor: "#2D2D2D",
+          hoverBackgroundColor: "#3A3A3A",
+          titleColor: "#FFFFFF",
+          textColor: "#D1D1D1",
+          titleFontSize: 14,
+          bodyFontSize: 13,
         },
         describe:
           "Custom in-app notification system configuration",
@@ -367,6 +431,49 @@ module.exports = {
             type: "number",
             describe:
               "Time in milliseconds before a custom toast notification auto-dismisses.",
+          },
+          "width": {
+            type: "number",
+            describe: "Toast width in pixels (200 to 1000).",
+          },
+          "height": {
+            type: "number",
+            describe:
+              "Toast height in pixels (80 to 600). A taller toast shows more lines of the message.",
+          },
+          "position": {
+            type: "string",
+            choices: ["bottomRight", "topRight", "bottomLeft", "topLeft"],
+            describe: "Screen corner the toast appears in.",
+          },
+          "margin": {
+            type: "number",
+            describe:
+              "Gap in pixels between the toast and the screen edges (0 to 500). Raise it if the toast covers a panel or dock.",
+          },
+          "backgroundColor": {
+            type: "string",
+            describe: "Toast background, any CSS colour (e.g. \"#5B5FC7\").",
+          },
+          "hoverBackgroundColor": {
+            type: "string",
+            describe: "Toast background while the pointer is over it, any CSS colour.",
+          },
+          "titleColor": {
+            type: "string",
+            describe: "Title text colour, any CSS colour.",
+          },
+          "textColor": {
+            type: "string",
+            describe: "Message text colour, any CSS colour.",
+          },
+          "titleFontSize": {
+            type: "number",
+            describe: "Title font size in pixels (8 to 40).",
+          },
+          "bodyFontSize": {
+            type: "number",
+            describe: "Message font size in pixels (8 to 40).",
           },
         },
         applyMode: "restart",
@@ -383,22 +490,29 @@ module.exports = {
         describe: "Proxy Server with format address:port",
         type: "string",
         applyMode: "restart",
+        deprecated: "use network.proxyServer instead",
       },
       network: {
         default: {
           disableQuic: true,
+          proxyServer: null,
         },
         describe:
           "Network configuration. " +
           "disableQuic: Append Chromium's --disable-quic switch at startup. Defaults to true to work around issue #2518 " +
           "(concurrent SharePoint downloads abort with ERR_QUIC_PROTOCOL_ERROR on the shared QUIC session). Set to false " +
-          "to re-enable QUIC if a future Chromium release fixes the underlying transport bug.",
+          "to re-enable QUIC if a future Chromium release fixes the underlying transport bug. " +
+          "proxyServer: proxy server with format address:port, replacing the deprecated proxyServer option.",
         type: "object",
         fields: {
           "disableQuic": {
             type: "boolean",
             describe:
               "Append Chromium's --disable-quic switch at startup to work around QUIC protocol errors (issue #2518).",
+          },
+          "proxyServer": {
+            type: "string",
+            describe: "Proxy Server with format address:port",
           },
         },
         applyMode: "restart",
@@ -416,12 +530,14 @@ module.exports = {
         describe: "User to use for SSO basic auth.",
         type: "string",
         applyMode: "restart",
+        deprecated: "use auth.basic.user instead",
       },
       ssoBasicAuthPasswordCommand: {
         default: "",
         describe: "Command to execute to retrieve password for SSO basic auth.",
         type: "string",
         applyMode: "restart",
+        deprecated: "use auth.basic.passwordCommand instead",
       },
       trayIconEnabled: {
         default: true,
@@ -484,7 +600,10 @@ module.exports = {
             enabled: false,
             debug: false,
             extraOrigins: [],
+            backend: "fido2",
+            browserPath: "",
           },
+          allowLoopbackFor: [],
           reauthRecovery: {
             enabled: false,
           },
@@ -492,7 +611,16 @@ module.exports = {
             pinDialog: {
               enabled: false,
             },
+            path: "",
+            password: "",
           },
+          serverWhitelist: "*",
+          basic: {
+            user: "",
+            passwordCommand: "",
+            hosts: [],
+          },
+          customCACertificateFingerprints: [],
           webLogin: {
             user: "",
             passwordCommand: "",
@@ -505,7 +633,7 @@ module.exports = {
             days: 400
           }
         },
-        describe: "Authentication configuration. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from ssoBasicAuth*, which drive the native HTTP Basic/NTLM dialog, not the web form.",
+        describe: "Authentication configuration. auth.allowLoopbackFor lists exact https sign-in origins (e.g. https://yourorg.okta.com for Okta FastPass) allowed to reach apps on this machine over localhost; it grants only that permission and is empty by default. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.webauthn.backend 'browser' (experimental) hands sign-in requests to a real Chrome, Edge, Chromium, Brave or Vivaldi instead of fido2-tools, which reaches a passkey on a phone (QR code); auth.webauthn.browserPath picks the browser. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. With multiAccount.enabled this is per profile: a failure in one profile clears and reloads only that profile. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from auth.basic.*, which drive the native HTTP Basic/NTLM dialog, not the web form. auth.serverWhitelist, auth.basic.user, auth.basic.passwordCommand, auth.clientCertificate.path, auth.clientCertificate.password and auth.customCACertificateFingerprints replace the deprecated authServerWhitelist, ssoBasicAuthUser, ssoBasicAuthPasswordCommand, clientCertPath, clientCertPassword and customCACertsFingerprints options.",
         type: "object",
         fields: {
           "intune.enabled": {
@@ -526,20 +654,65 @@ module.exports = {
             describe:
               "Enable verbose WebAuthn diagnostic logging, intended for beta testers troubleshooting key registration.",
           },
+          "webauthn.backend": {
+            type: "string",
+            choices: ["fido2", "browser"],
+            describe:
+              "Which backend answers security key and passkey requests on Linux: 'fido2' (default, USB keys through fido2-tools) or 'browser' (experimental: a real Chrome, Edge, Chromium, Brave or Vivaldi window opens for the request, with a throwaway profile, and shows its own dialog, including the QR code for a passkey on a phone; sign-in only, passkeys are registered in a browser).",
+          },
+          "webauthn.browserPath": {
+            type: "string",
+            describe:
+              "Browser for auth.webauthn.backend 'browser': an absolute path or a command on PATH. Empty (default) = the first of google-chrome-stable, google-chrome, microsoft-edge-stable, microsoft-edge, chromium, chromium-browser, brave-browser, vivaldi-stable, vivaldi found on PATH.",
+          },
           "webauthn.extraOrigins": {
             type: "array",
             describe:
               "Extra sign-in origins allowed to use hardware security keys, in addition to the built-in Microsoft login origins (https://login.microsoftonline.com, https://login.microsoft.com, https://login.live.com). Add your federated IdP origin if the FIDO2 prompt happens off the Microsoft hosts. Exact https origins only: scheme, host and, where the IdP is not on 443, its port (e.g. 'https://sso.example.com' or 'https://sso.example.com:8443'). Wildcards, paths and http entries are ignored.",
           },
+          "allowLoopbackFor": {
+            type: "array",
+            describe:
+              "Exact https sign-in origins allowed to reach apps on this machine over localhost (Chromium local network access), e.g. https://yourorg.okta.com for Okta FastPass talking to Okta Verify. Grants only that permission, never camera, microphone, notifications or opening other apps. Empty by default (denied). Wildcards, paths and plaintext http are ignored.",
+          },
           "reauthRecovery.enabled": {
             type: "boolean",
             describe:
-              "Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app.",
+              "Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app. With multiAccount.enabled, recovery acts only on the profile whose session failed.",
           },
           "clientCertificate.pinDialog.enabled": {
             type: "boolean",
             describe:
               "Show a PIN dialog for smartcard / PKCS#11 client certificates on Linux (issue #2639); off by default. Has no effect on macOS or Windows, which provide native PIN prompts.",
+          },
+          "clientCertificate.path": {
+            type: "string",
+            describe: "Custom Client Certs for corporate authentication (certificate must be in pkcs12 format)",
+          },
+          "clientCertificate.password": {
+            type: "string",
+            describe: "Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format)",
+          },
+          "serverWhitelist": {
+            type: "string",
+            describe: "Set auth-server-whitelist value",
+          },
+          "basic.user": {
+            type: "string",
+            describe: "User to use for SSO basic auth.",
+          },
+          "basic.passwordCommand": {
+            type: "string",
+            describe: "Command to execute to retrieve password for SSO basic auth.",
+          },
+          "basic.hosts": {
+            type: "array",
+            describe:
+              "Hostnames (or parent domains) allowed to receive the basic auth credentials or the login dialog, for example your ADFS host. Empty answers any HTTPS server that asks. Proxy challenges are always answered, and cleartext HTTP servers never are.",
+          },
+          "customCACertificateFingerprints": {
+            type: "array",
+            describe: "Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate",
           },
           "webLogin.user": {
             type: "string",
@@ -628,7 +801,7 @@ module.exports = {
           "disableWhileFocused": {
             type: "array",
             describe:
-              "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use",
+              "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use",
           },
         },
         applyMode: "restart",
@@ -661,14 +834,28 @@ module.exports = {
       urlHandling: {
         default: {
           defaultHandler: "",
+          navigationLock: {
+            enabled: false,
+            extraOrigins: [],
+          },
         },
         describe:
-          "How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option.",
+          "How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option. urlHandling.navigationLock keeps the Outlook window on the sites you trust: with enabled set to true, a navigation or redirect to any other site is blocked and a dialog names it; while it is off, such a navigation is only noted once in the log.",
         type: "object",
         fields: {
           "defaultHandler": {
             type: "string",
             describe: "Default application to be used to open the HTTP URLs",
+          },
+          "navigationLock.enabled": {
+            type: "boolean",
+            describe:
+              "Block the Outlook window, and each multi-account profile view, from navigating to or being redirected to a site outside the trusted ones: Outlook, the Microsoft sign-in hosts, your configured URL and profile URLs, the origins in navigationLock.extraOrigins and auth.webauthn.extraOrigins, and the hosts in auth.webLogin.extraHosts. A dialog names each blocked site. Off by default; while off, the first navigation to each such site is only noted in the log.",
+          },
+          "navigationLock.extraOrigins": {
+            type: "array",
+            describe:
+              "Extra sign-in origins the navigation lock lets the Outlook window reach, for example your federated identity provider. Exact https origins only: scheme, host and, where the site is not on 443, its port (e.g. 'https://sso.example.com'). Wildcards, paths and http entries are ignored. Only used when navigationLock.enabled is true.",
           },
         },
         applyMode: "restart",
@@ -728,7 +915,7 @@ module.exports = {
         fields: {
           "title": {
             type: "string",
-            describe: "A text to be suffixed with page title",
+            describe: "Window title suffix: replaces the trailing 'Outlook' in the page title when changed from the default, and is used as the tray tooltip",
           },
           "url": {
             type: "string",
@@ -804,7 +991,7 @@ module.exports = {
           },
           "icon": {
             type: "string",
-            describe: "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu",
+            describe: "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak",
           },
           "iconType": {
             type: "string",

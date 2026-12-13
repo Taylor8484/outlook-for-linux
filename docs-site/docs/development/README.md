@@ -5,11 +5,11 @@ This directory contains technical documentation for Outlook for Linux developers
 ## Structure
 
 ### Active Development Docs
+
 - **[security-architecture.md](security-architecture.md)** - Security architecture, threat model, and compensating controls
 - **[module-index.md](module-index.md)** - Catalog of all application modules
 - **[ipc-api.md](ipc-api.md)** - Inter-process communication overview
 - **[ADR Index](adr/README.md)** - All architecture decision records
-- **[Research Index](research/README.md)** - Feature research and investigations
 - **[plan/roadmap.md](plan/roadmap.md)** - Development priorities and feature status
 
 ## For Contributors

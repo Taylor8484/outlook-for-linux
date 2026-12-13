@@ -2,14 +2,15 @@ import { _electron as electron } from 'playwright';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // Shared scaffolding for the multi-account E2E specs (and any future
 // flag-toggle test). Keeps the launch/discover/cleanup boilerplate in
 // one place so each spec can stay focused on its assertions.
 
 // Outlook web app hosts plus the Microsoft login hosts an unauthenticated
-// launch redirects to. Keep in sync with OUTLOOK_DOMAINS in
-// app/mainAppWindow/index.js.
+// launch redirects to. Keep in sync with TEAMS_HOSTS (the Outlook hosts) in
+// app/helpers/teamsHosts.js.
 const APP_HOSTNAMES = new Set([
   'outlook.office.com',
   'outlook.office365.com',
@@ -181,6 +182,7 @@ export async function getContentViewChildBounds(electronApp) {
       contentWidth,
       contentHeight,
       bounds: children.map((c) => c.getBounds()),
+      visible: children.map((c) => c.getVisible()),
       urls: children.map((c) => {
         try {
           return c.webContents ? c.webContents.getURL() : null;
@@ -198,16 +200,32 @@ export async function getContentViewChildBounds(electronApp) {
  */
 export async function invokeHandler(electronApp, channel, args = []) {
   return await electronApp.evaluate(
-    ({ ipcMain }, { channel, args }) => {
+    ({ ipcMain }, { channel, args, senderUrl }) => {
       const handler = ipcMain._invokeHandlers?.get?.(channel);
       if (!handler) return { error: `${channel} handler missing` };
-      return Promise.resolve(handler({}, ...args)).then((result) => ({
+      return Promise.resolve(
+        handler({ senderFrame: { url: senderUrl } }, ...args)
+      ).then((result) => ({
         result,
       }));
     },
-    { channel, args }
+    { channel, args, senderUrl: APP_PAGE_URL }
   );
 }
+
+// Pinned channels (profile-*) accept only the app's own pages, so a
+// direct handler call poses as the profile switcher pill, their real caller.
+// Resolved from the working directory like the `./app/index.js` launch path:
+// Playwright compiles these helpers to CommonJS, so import.meta is unavailable.
+export const APP_PAGE_URL = pathToFileURL(
+  join(process.cwd(), 'app', 'profileSwitcher', 'switcher.html')
+).href;
+
+// Every other channel accepts only the app's pages and trusted web pages, read
+// from the sender frame. A real renderer message always carries that frame; an
+// event a test fabricates in the main process has to pose as the Outlook page
+// that would have sent it, or the sender check refuses it.
+export const OUTLOOK_PAGE_URL = 'https://outlook.office.com/mail/';
 
 /**
  * Best-effort shutdown of the electronApp + temp userData dir. Mirrors

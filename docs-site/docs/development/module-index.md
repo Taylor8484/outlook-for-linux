@@ -32,7 +32,7 @@ User-facing features and integrations.
 | Module | Path | Purpose | Documentation |
 |--------|------|---------|---------------|
 | **Auto Updater** | `app/autoUpdater/` | In-app auto-update for AppImage distributions | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/autoUpdater/README.md) |
-| **Custom CSS** | `app/customCSS/` | Custom styling and themes | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/customCSS/README.md) |
+| **Custom CSS** | `app/customCSS/` | Injects a user-supplied CSS file (`appearance.cssLocation`) into the Outlook page | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/customCSS/README.md) |
 | **Notifications** | `app/notifications/` | Native desktop notifications & sound playback | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/notifications/README.md) |
 | **Notification System** | `app/notificationSystem/` | Custom in-app toast notifications | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/notificationSystem/README.md), [ADR-022](./adr/022-custom-notification-toast-scope.md) |
 | **Download Manager** | `app/downloadManager/` | Surfaces file download lifecycle as system notifications | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/downloadManager/README.md) |
@@ -43,6 +43,9 @@ User-facing features and integrations.
 | **Profiles Manager** | `app/profilesManager/` | Multi-account profile storage, switching, and lifecycle management | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/profilesManager/README.md), [ADR-020](./adr/020-multi-account-profile-switcher.md) |
 | **Profile Dialogs** | `app/profileDialogs/` | Add-profile, manage-profiles, and switch-profile UI dialogs | [ADR-020](./adr/020-multi-account-profile-switcher.md) |
 | **Profile Switcher** | `app/profileSwitcher/` | Avatar pill overlay for switching between profiles | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/profileSwitcher/README.md) |
+| **Profile Unread** | `app/profileUnread/` | Aggregates unread across profiles into one tray badge, dock count and tooltip | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/profileUnread/README.md), [ADR-020](./adr/020-multi-account-profile-switcher.md) |
+| **Profile Notifications** | `app/profileNotifications/` | Per-profile `disableNotifications` and `muted`, enforced in each profile's renderer | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/profileNotifications/README.md), [ADR-020](./adr/020-multi-account-profile-switcher.md) |
+| **Profile Activation** | `app/profileActivation/` | Clicking a notification switches to the profile that raised it | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/profileActivation/README.md), [ADR-020](./adr/020-multi-account-profile-switcher.md) |
 
 ## System Integration Modules
 
@@ -70,7 +73,7 @@ Supporting infrastructure, utilities, and cross-cutting concerns.
 | **Config** | `app/config/` | Configuration schema, file loading, parsing and validation | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/config/README.md) |
 | **Connection Manager** | `app/connectionManager/` | Network connectivity and connection state | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/connectionManager/README.md) |
 | **Partitions** | `app/partitions/` | Electron partition management for sessions | [README](https://github.com/Taylor8484/outlook-for-linux/blob/develop-outlook/app/partitions/README.md) |
-| **Security** | `app/security/` | IPC channel validation and payload sanitization | No README yet |
+| **Security** | `app/security/` | IPC allowlist and sender pinning, navigation lock, webview guard, session permission policy ([ADR-035](adr/035-renderer-trust-boundary.md)) | [Security Architecture](security-architecture.md) |
 | **Certificate** | `app/certificate/` | Custom certificate handling | [User Guide](../certificate.md) |
 
 ## UI Components

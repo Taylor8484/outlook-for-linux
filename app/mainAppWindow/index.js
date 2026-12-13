@@ -10,6 +10,7 @@ const login = require("../login");
 const customCSS = require("../customCSS");
 const Menus = require("../menus");
 const { SpellCheckProvider } = require("../spellCheckProvider");
+const { writeStoredOption } = require("../config/renames");
 const { execFile } = require("node:child_process");
 const TrayIconChooser = require("../browser/tools/trayIconChooser");
 require("../appConfiguration");
@@ -19,6 +20,28 @@ const BrowserWindowManager = require("../mainAppWindow/browserWindowManager");
 const { isMailtoUri, mailtoToComposeUrl } = require("./mailtoLink");
 const os = require("node:os");
 const path = require("node:path");
+const { installProfileWindowOpenHandler } = require("./profileWindowOpenPolicy");
+const { reloadIfSignedOut } = require("./signOutReload");
+const { createAuthRecovery } = require("./authRecovery");
+const { isSafeExternalUrl, schemeOf } = require("../helpers/externalUrl");
+// Host lists and matchers (including the Microsoft Cloud App Security proxy
+// handling) live in helpers/teamsHosts.js.
+const {
+  TEAMS_HOSTS,
+  hasAnyDomainSuffix,
+  stripMcasSuffix,
+  isTeamsContentUrl,
+  isAuthLoginUrl,
+  isAuthCookieDomain,
+} = require("../helpers/teamsHosts");
+const { keepMsalEncryptionCookiePersistent } = require("./msalCookiePersistence");
+const { openHiddenAuthWindow } = require("./hiddenAuthWindow");
+const { createNavigationGuard } = require("../security/navigationGuard");
+const {
+  inAppLinkWindowOptions,
+  isInAppSignInUrl,
+  lockInAppSignInWindow,
+} = require("./openerWebPreferences");
 
 let iconChooser;
 let intune;
@@ -27,7 +50,7 @@ let isControlPressed = false;
 // instance can build the Profiles submenu and react to its events.
 let profilesManagerRef = null;
 // Counter for tracking about:blank navigation attempts to handle authentication flows.
-// Teams sometimes navigates to about:blank during SSO/auth redirects, and we need to
+// The web app sometimes navigates to about:blank during SSO/auth redirects, and we need to
 // intercept these and handle them in a hidden window to complete the auth process.
 let aboutBlankRequestCount = 0;
 let config;
@@ -35,32 +58,76 @@ let window = null;
 let appConfig = null;
 let connectionManager = null;
 let menus = null;
+let browserWindowManager = null;
+let navigationGuard = null;
+// Page title of the profile view currently shown over the root window, or
+// null while Profile 0 is (see setTitleOverride).
+let titleOverride = null;
 
 const isMac = os.platform() === "darwin";
 
-// Microsoft Cloud App Security proxy suffix. Tenants that route Teams
-// through Defender for Cloud Apps (MCAS) load and store cookies at
-// `*.mcas.ms` rather than the underlying Microsoft domain. Strip the
-// suffix before matching against AUTH_DOMAINS / OUTLOOK_DOMAINS so the
-// proxied flavour is treated the same as the canonical hostname.
-const MCAS_SUFFIX = '.mcas.ms';
-function stripMcasSuffix(hostname) {
-  return hostname.endsWith(MCAS_SUFFIX)
-    ? hostname.slice(0, -MCAS_SUFFIX.length)
-    : hostname;
+// Install the profile-view window-open policy on a webContents (a profile
+// view or one of its descendants). links load into
+// `loadTargetWebContents` — the originating profile view — never the root
+// window, which is a different profile. Profile views previously had no
+// handler at all; see profileWindowOpenPolicy.js for what is deliberately
+// still left on Electron's default and why.
+function bindWindowOpenHandler(targetWebContents, loadTargetWebContents, activate) {
+  installProfileWindowOpenHandler(targetWebContents, {
+    config,
+    loadTargetWebContents,
+    activate,
+    allowsLoad: (url) => navigationGuard.allowsLoad(url),
+    interceptAuthPopup: (url) => interceptProfileAuthPopup(loadTargetWebContents, url),
+  });
 }
 
-// Microsoft auth domains whose cookies should be checked/cleaned
-const AUTH_DOMAINS = [
-  'login.microsoftonline.com',
-  'login.microsoft.com',
-  'cloud.microsoft',
-  'microsoft.com',
-  'office.com',
-  'office365.com',
-  'live.com',
-  'microsoftonline.com',
-];
+// A direct Microsoft login popup from a profile whose session recently
+// failed (the same correlation as the root window's onNewWindow) recovers
+// THAT profile in-app and is denied. `owner` is the profile view the popup
+// came from, or one it was opened from. Anything else keeps the policy's
+// default.
+function interceptProfileAuthPopup(owner, url) {
+  if (!isAuthLoginUrl(url)) return false;
+  const surface = authRecovery.resolveSurface(owner);
+  if (!authRecovery.shouldInterceptPopup(surface)) return false;
+  authRecovery.triggerPopupRecovery(surface, "Direct login popup intercepted");
+  return true;
+}
+
+// Watch an app webContents (the root window or a profile view) for
+// main-frame navigations away from the trusted sites (navigationGuard.js).
+function bindNavigationGuard(targetWebContents) {
+  navigationGuard.attach(targetWebContents);
+}
+
+const MAX_BLOCKED_DIALOGS = 5;
+const blockedDialogOrigins = new Set();
+
+// Tell the user which site the navigation lock stopped, once per origin and at
+// most five times per session. The origin is shown on screen only, never logged.
+// Not awaited: the navigation was already cancelled, and a dialog the user
+// leaves open must not hold anything up.
+function showBlockedNavigationDialog(origin) {
+  if (blockedDialogOrigins.has(origin) || blockedDialogOrigins.size >= MAX_BLOCKED_DIALOGS) return;
+  blockedDialogOrigins.add(origin);
+  if (!window || window.isDestroyed()) return;
+  try {
+    dialog
+      .showMessageBox(window, {
+        type: "info",
+        title: "Navigation blocked",
+        message: "The Outlook window tried to open a site that is not trusted, and the navigation was blocked.",
+        detail:
+          `${origin}\n\nIf this is your sign-in site, add it to urlHandling.navigationLock.extraOrigins ` +
+          "in config.json and restart the app.",
+        buttons: ["OK"],
+      })
+      .catch(() => {});
+  } catch {
+    console.warn("[NAV_LOCK] Could not show the blocked navigation dialog");
+  }
+}
 
 // Azure AD / MSAL / SharePoint auth cookie names
 const AUTH_COOKIE_NAMES = new Set([
@@ -83,12 +150,6 @@ const AUTH_COOKIE_NAMES = new Set([
 // account chooser stays prefilled after session expiry (issue #2364).
 const PRESERVE_ON_RECOVERY = new Set(['ESTSAUTHPERSISTENT']);
 
-// localStorage key patterns for MSAL auth tokens
-const AUTH_LOCAL_STORAGE_PATTERNS = [
-  'refresh_token', 'msal.token', 'msal.',
-  'EncryptionKey', 'authSessionId', 'LogoutState',
-  'accessToken', 'idtoken', 'Account', 'Authority', 'ClientInfo',
-];
 
 /**
  * Checks session cookies for Microsoft auth domains and removes expired
@@ -103,9 +164,7 @@ async function cleanExpiredAuthCookies(windowSession, forceCleanAll = false) {
     const nowSeconds = Date.now() / 1000;
 
     const authCookies = allCookies.filter(cookie => {
-      const domain = stripMcasSuffix((cookie.domain || '').replace(/^\./, ''));
-      const isAuthDomain = AUTH_DOMAINS.some(d => domain === d || domain.endsWith('.' + d));
-      return isAuthDomain && AUTH_COOKIE_NAMES.has(cookie.name);
+      return isAuthCookieDomain(cookie.domain) && AUTH_COOKIE_NAMES.has(cookie.name);
     });
 
     const expired = authCookies.filter(c => c.expirationDate && c.expirationDate < nowSeconds);
@@ -146,225 +205,40 @@ async function cleanExpiredAuthCookies(windowSession, forceCleanAll = false) {
   }
 }
 
-// Some localStorage tokens get encrypted by a Session cookie 'msal.cache.encryption'.
-// Electron drops this cookie on process exits, so the encrypted tokens can't be decrypted anymore
-// This forces a fresh login on every start (#2681)
-// Set an expiration date for the cookie to promote it from a session cookie, so it survives restarts
-const MSAL_ENCRYPTION_COOKIE = 'msal.cache.encryption';
-function keepMsalEncryptionCookiePersistent(windowSession) {
-  // undefined counts as enabled: a partial auth block in config.json replaces
-  // the defaults wholesale and must not silently disable this fix (#2722)
-  if (config?.auth?.keepMsalCacheEncryptionCookie?.enabled === false) return;
-  windowSession.cookies.on('changed', (_event, cookie, _cause, removed) => {
-    if (removed || cookie.name !== MSAL_ENCRYPTION_COOKIE || !cookie.session) {
-      return;
-    }
+// In-app auth recovery (#2622, opt-in): detection, per-surface state and the
+// clear-and-reload live in authRecovery.js. Without multi-account the only
+// surface is the root window; with it, each profile view is its own surface
+// and recovery only ever acts on the one whose session failed (ADR-020).
 
-    const bareDomain = (cookie.domain || '').replace(/^\./, '');
-    if (!bareDomain) return;
-    const url = `${cookie.secure ? 'https' : 'http'}://${bareDomain}${cookie.path || '/'}`;
+const authRecovery = createAuthRecovery({
+  getConfig: () => config,
+  getSettingsStore: () => appConfig?.settingsStore,
+  getRootWebContents: () => window?.webContents ?? null,
+  cleanAuthCookies: cleanExpiredAuthCookies,
+  showMessageBox: (options) => dialog.showMessageBox(window, options),
+  // Outlook for Linux has no call handling, so no surface is ever mid-call.
+  getActiveCallSenderIds: () => [],
+});
 
-    // Get the days to keep the cookie from the config.
-    // If no value is set or the value is outside of 1 and 400 or not a number set it to 400
-    let keepMsalEncryptionDays = config?.auth?.keepMsalCacheEncryptionCookie?.days ?? 400;
-    if(keepMsalEncryptionDays > 400 || keepMsalEncryptionDays < 1 || Number.isNaN(keepMsalEncryptionDays)) keepMsalEncryptionDays = 400;
-
-    // Preserve the original attributes exactly, only add an expiry.
-    const details = {
-      url,
-      name: cookie.name,
-      value: cookie.value,
-      path: cookie.path,
-      secure: cookie.secure,
-      httpOnly: cookie.httpOnly,
-      sameSite: cookie.sameSite,
-      // Keep the Cookie for 400 days
-      expirationDate: Math.floor(Date.now() / 1000) + (keepMsalEncryptionDays * 24 * 60 * 60),
-    };
-    if ((cookie.domain || '').startsWith('.')) {
-      details.domain = cookie.domain;
-    }
-
-    windowSession.cookies.set(details)
-      .then(() => console.debug('[AUTH_RECOVERY] Promoted msal.cache.encryption cookie to persistent (survives restart)'))
-      .catch((err) => console.warn('[AUTH_RECOVERY] Failed to persist msal.cache.encryption cookie:', err.message));
-  });
-}
-
-// Auth-failure signatures. MSAL reports an interaction-required error only when
-// a silent token refresh genuinely fails, so it is a reliable signal to recover
-// on. It surfaces in two spellings: the MSAL class name `InteractionRequired`
-// (console) and the OAuth error code `interaction_required` (the lowercase form
-// thrown by token warming as an unhandled rejection — wired into detection by
-// the unhandled-rejection handler in app/index.js).
-const AUTH_FAILURE_PATTERNS = ['InteractionRequired', 'interaction_required'];
-// Only trust auth failure signals from Outlook/Microsoft origins
-const TRUSTED_AUTH_SOURCES = [
-  'outlook.office.com',
-  'outlook.office365.com',
-  'outlook.cloud.microsoft',
-  'outlook.live.com',
-  'res.cdn.office.net',
-  'login.microsoftonline.com',
-  'login.live.com',
-];
-// Loop guard for the automatic clear-and-reload. A cooldown rather than a
-// single-shot flag: a long-running app can hit a second stale session hours
-// after the first recovery (observed in the field: recovery at 10:55, the
-// session went stale again at 12:11 and the old once-per-process flag
-// silently swallowed it), while the cooldown still prevents rapid
-// reload loops if a recovery fails to fix the session.
-let lastAuthRecoveryAt = 0;
-const AUTH_RECOVERY_COOLDOWN_MS = 30 * 60 * 1000;
-// Timestamp of the last trusted auth-failure signal. Used to correlate login
-// popups with an actually-broken session: while the stale "sign in again"
-// banner is up the renderer keeps emitting failure signatures every few
-// minutes (observed gaps up to ~40 min), whereas healthy-session login popups
-// (initial sign-in, consent, step-up MFA, adding an account) appear without
-// any preceding failure signal.
-let lastAuthFailureSignalAt = 0;
-const AUTH_FAILURE_SIGNAL_WINDOW_MS = 60 * 60 * 1000;
-// The broken session survives an app restart, so the signal timestamp must
-// too (observed in the field: app restarted while stale, the in-memory
-// timestamp reset, and the banner's Sign In click fell through unintercepted).
-// Persisted via the settings store; restored in onAppReady. Writes are
-// throttled because failure signatures can repeat at sub-minute rates.
-// Deliberately only feeds popup correlation — automatic recovery stays
-// driven by live signals so a stale persisted value can never wipe a
-// session that a previous run already fixed.
-const AUTH_SIGNAL_STORE_KEY = 'authRecovery.lastFailureSignalAt';
-const AUTH_SIGNAL_PERSIST_INTERVAL_MS = 5 * 60 * 1000;
-let lastAuthSignalPersistAt = 0;
-
-function recordAuthFailureSignal() {
-  lastAuthFailureSignalAt = Date.now();
-  if (lastAuthFailureSignalAt - lastAuthSignalPersistAt < AUTH_SIGNAL_PERSIST_INTERVAL_MS) return;
-  lastAuthSignalPersistAt = lastAuthFailureSignalAt;
-  try {
-    appConfig?.settingsStore?.set(AUTH_SIGNAL_STORE_KEY, lastAuthFailureSignalAt);
-  } catch (err) {
-    console.warn('[AUTH_RECOVERY] Failed to persist failure signal timestamp:', err.message);
-  }
-}
-
-/**
- * Checks a renderer-originated message (console output or forwarded window
- * error) for auth-failure signatures and schedules recovery on a match.
- * `sourceId` is the script URL the message came from (console-message
- * sourceId or window-error filename).
- */
-function maybeScheduleAuthRecovery(message, sourceId) {
-  // The whole in-app auth-recovery feature (#2622) is opt-in while it
-  // stabilises: with auth.reauthRecovery.enabled off, renderer auth-failure
-  // signals are ignored entirely and the app keeps its pre-#2622 behaviour
-  // (Teams' own stale "sign in again" banner stays up; the user relaunches to
-  // re-authenticate). The separate #2296 startup/after-sleep cookie cleaning is
-  // unaffected and stays always-on.
-  if (!config?.auth?.reauthRecovery?.enabled) return;
-
-  const text = message || '';
-  if (!AUTH_FAILURE_PATTERNS.some(p => text.includes(p))) return;
-
-  // Verify the message originates from a trusted Microsoft source
-  const source = sourceId || '';
-  if (source && !TRUSTED_AUTH_SOURCES.some(s => source.includes(s))) return;
-
-  // Record the signal even while recovery is cooling down, so the login-popup
-  // interception can still correlate against a session that stays broken.
-  recordAuthFailureSignal();
-
-  if (Date.now() - lastAuthRecoveryAt < AUTH_RECOVERY_COOLDOWN_MS) return;
-
-  scheduleAuthRecovery();
-}
-
-function scheduleAuthRecovery() {
-  lastAuthRecoveryAt = Date.now();
-  console.info('[AUTH_RECOVERY] Auth failure detected, scheduling recovery');
-
-  // Delay to let Teams' own retry mechanism attempt recovery first
-  setTimeout(
-    () =>
-      triggerAuthRecovery().catch((err) => {
-        console.error('[AUTH_RECOVERY] Failed to trigger auth recovery:', err);
-      }),
-    5000
-  );
-}
-
-/**
- * Decides whether an outgoing Microsoft login popup should be intercepted
- * for in-app auth recovery. Requires both the auth.reauthRecovery.enabled
- * opt-in and a trusted auth-failure signal within the correlation window,
- * so login popups from healthy-session flows (initial sign-in, consent,
- * step-up MFA, adding an account) are never diverted — they fall through
- * to the default link handling.
- */
+// The root window's login popups (onBeforeRequestHandler, onNewWindow) run
+// on its session, so they correlate with and recover the root window only.
+// Profile views have their own in bindWindowOpenHandler.
 function shouldInterceptAuthPopup() {
-  if (!config.auth?.reauthRecovery?.enabled) return false;
-  return Date.now() - lastAuthFailureSignalAt < AUTH_FAILURE_SIGNAL_WINDOW_MS;
+  return authRecovery.shouldInterceptPopup(authRecovery.ROOT_SURFACE);
 }
-
-// A single banner click can surface as several requests in quick succession
-// (and a broken session's own silent-refresh retries produce more), so
-// popup-triggered recovery is deduped over a short window. Unlike the
-// automatic path's 30-minute cooldown, a deliberate retry a minute later
-// should still work.
-let lastPopupRecoveryAt = 0;
-const POPUP_RECOVERY_DEDUPE_MS = 10 * 1000;
 
 function triggerPopupRecovery(context) {
-  const now = Date.now();
-  if (now - lastPopupRecoveryAt < POPUP_RECOVERY_DEDUPE_MS) return;
-  lastPopupRecoveryAt = now;
-  console.info(`[AUTH_RECOVERY] ${context}, triggering in-app recovery`);
-  setImmediate(() =>
-    triggerAuthRecovery().catch((err) => {
-      console.error('[AUTH_RECOVERY] Failed to trigger auth recovery:', err);
-    })
-  );
+  authRecovery.triggerPopupRecovery(authRecovery.ROOT_SURFACE, context);
 }
 
-/**
- * Clears stale auth state (localStorage tokens + cookies) and reloads
- * the page to force a fresh interactive login.
- */
-async function triggerAuthRecovery() {
-  console.info('[AUTH_RECOVERY] Clearing auth state and reloading...');
-
-  // Clear localStorage auth tokens via renderer
-  try {
-    const patternsJson = JSON.stringify(AUTH_LOCAL_STORAGE_PATTERNS);
-    const cleared = await window.webContents.executeJavaScript(`
-      (function() {
-        const patterns = ${patternsJson};
-        const keysToRemove = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && patterns.some(p => key.includes(p))) {
-            keysToRemove.push(key);
-          }
-        }
-        for (const key of keysToRemove) {
-          localStorage.removeItem(key);
-        }
-        return keysToRemove.length;
-      })()
-    `);
-    console.info('[AUTH_RECOVERY] Cleared localStorage auth entries', { count: cleared });
-  } catch (err) {
-    console.warn('[AUTH_RECOVERY] Failed to clear localStorage:', err.message);
-  }
-
-  await cleanExpiredAuthCookies(window.webContents.session, true);
-
-  console.info('[AUTH_RECOVERY] Reloading for fresh auth...');
-  window.loadURL(config.url, { userAgent: config.chromeUserAgent });
-}
-
-exports.onAppReady = async function onAppReady(configGroup, profilesManager = null) {
+exports.onAppReady = async function onAppReady(configGroup, profilesManager = null, isTrustedPage = () => false) {
   appConfig = configGroup;
   config = configGroup.startupConfig;
+  navigationGuard = createNavigationGuard({
+    config,
+    isTrustedPage,
+    onBlocked: showBlockedNavigationDialog,
+  });
   profilesManagerRef = profilesManager;
 
   const intuneEnabled = config.auth?.intune?.enabled;
@@ -401,7 +275,7 @@ exports.onAppReady = async function onAppReady(configGroup, profilesManager = nu
     }
   }
 
-  const browserWindowManager = new BrowserWindowManager({
+  browserWindowManager = new BrowserWindowManager({
     config: config,
     iconChooser: iconChooser,
     // Lets the startup clear reach every profile partition (#2866).
@@ -420,26 +294,37 @@ exports.onAppReady = async function onAppReady(configGroup, profilesManager = nu
   addEventHandlers();
 
   // Keep the msal.cache.encryption cookie
-  // Run before loading Teams so the cookie gets caught right at the start
-  keepMsalEncryptionCookiePersistent(window.webContents.session);
+  // Run before loading Outlook so the cookie gets caught right at the start
+  keepMsalEncryptionCookiePersistent(window.webContents.session, config);
 
-  // Clean expired auth cookies before loading Teams to prevent the
+  // Clean expired auth cookies before loading Outlook to prevent the
   // "We need you to sign in again" stale banner (#2296)
   await cleanExpiredAuthCookies(window.webContents.session);
 
   // Restore the last persisted auth-failure signal so login-popup
   // correlation survives app restarts (the broken session does).
-  lastAuthFailureSignalAt = Number(appConfig.settingsStore.get(AUTH_SIGNAL_STORE_KEY)) || 0;
+  authRecovery.restoreFailureSignal();
 
   // Monitor renderer auth-failure signals. When the web app can't refresh
   // tokens silently (e.g., after overnight idle), MSAL logs
-  // InteractionRequired. Detection lives in maybeScheduleAuthRecovery so the
-  // forwarded window-error path can reuse it.
+  // InteractionRequired. We detect this, clear stale auth state, and reload
+  // to force a clean interactive login (authRecovery.js).
+  // Page reload (including renderer crash recovery) drops any queued
+  // recovery for the root window; each profile view does the same for
+  // itself (authRecovery.addProfileView).
+  window.webContents.on('did-navigate', () => {
+    authRecovery.onNavigated(authRecovery.ROOT_SURFACE);
+  });
   window.webContents.on('console-message', (event) => {
-    maybeScheduleAuthRecovery(event.message, event.sourceId);
+    authRecovery.onSurfaceMessage(authRecovery.ROOT_SURFACE, event.message, event.sourceId);
   });
 
-  login.handleLoginDialogTry(window, config.ssoBasicAuthUser, config.ssoBasicAuthPasswordCommand);
+  login.handleLoginDialogTry(
+    window,
+    config.ssoBasicAuthUser,
+    config.ssoBasicAuthPasswordCommand,
+    config.auth?.basic?.hosts,
+  );
 
   const url = processArgs(process.argv);
   connectionManager.start(url, {
@@ -458,7 +343,7 @@ exports.onAppReady = async function onAppReady(configGroup, profilesManager = nu
 };
 
 function onSpellCheckerLanguageChanged(languages) {
-  appConfig.legacyConfigStore.set("spellCheckerLanguages", languages);
+  writeStoredOption(appConfig.legacyConfigStore, "spellCheckerLanguages", languages);
 }
 
 let allowFurtherRequests = true;
@@ -466,9 +351,32 @@ let allowFurtherRequests = true;
 // Feed forwarded renderer window errors into auth-failure detection. Worker
 // uncaught errors (e.g. "Uncaught Error: UPR:") arrive via the window-error
 // IPC channel rather than console-message, so app/index.js calls this from
-// that handler. `filename` is the originating script URL.
-exports.notifyRendererError = function (message, filename) {
-  maybeScheduleAuthRecovery(message, filename);
+// that handler. `filename` is the originating script URL. `sender` is the
+// IPC sender's webContents: with multi-account it decides which profile the
+// signal belongs to, and a signal no profile owns is dropped.
+exports.notifyRendererError = function (message, filename, sender) {
+  authRecovery.onRendererError(message, filename, sender);
+};
+
+/**
+ * Multi-account: attributes auth-recovery signals to profiles from here on.
+ * Called once the ProfileViewManager exists, before it creates any view.
+ *
+ * @param {{resolveProfileId: Function, getStartUrl: Function, getProfileName: Function}} hooks
+ */
+exports.setAuthRecoveryProfiles = authRecovery.setProfiles;
+
+/**
+ * Multi-account: ProfileViewManager calls this for every profile view it
+ * creates. Wires the view into auth recovery and returns the cleaning of its
+ * session's expired auth cookies (never rejects; nothing waits for it).
+ *
+ * @param {Electron.WebContents} webContents
+ * @param {string} profileId
+ * @returns {Promise<object>}
+ */
+exports.onProfileViewCreated = function (webContents, profileId) {
+  return authRecovery.addProfileView(profileId, webContents);
 };
 
 exports.show = function () {
@@ -480,9 +388,19 @@ exports.show = function () {
 // "restore" (issue #2647).
 exports.restoreWindow = restoreWindow;
 
+// The tray is created inside Menus during onAppReady; Phase 2's unread
+// aggregator attaches to it afterwards. Null when trayIconEnabled is off.
+exports.getTray = function () {
+  return menus?.tray ?? null;
+};
+
 exports.getWindow = function () {
   return window;
 };
+
+exports.bindWindowOpenHandler = bindWindowOpenHandler;
+exports.bindNavigationGuard = bindNavigationGuard;
+exports.setTitleOverride = setTitleOverride;
 
 exports.onAppSecondInstance = function onAppSecondInstance(event, args) {
   console.debug("second-instance started");
@@ -570,6 +488,10 @@ function onDidFinishLoad() {
     return;
   }
 
+  if (reloadIfSignedOut(window.webContents, config.url, config.chromeUserAgent)) {
+    return;
+  }
+
   customCSS.onDidFinishLoad(window.webContents, config);
 }
 
@@ -597,6 +519,10 @@ function restoreWindow() {
   }
 
   window.focus();
+  // A second instance has no user activation, so window.focus() alone can be
+  // refused as focus stealing; app.focus() raises the first visible window on
+  // X11 (Wayland may only flash the icon, which is the platform's call).
+  app.focus();
 }
 
 /**
@@ -671,7 +597,7 @@ function openComposeWindow(url) {
   });
 }
 
-// Microsoft telemetry / beacon hosts that are not required for Teams to
+// Microsoft telemetry / beacon hosts that are not required for Outlook to
 // function. Blocking these at webRequest cancels both the network traffic
 // and the downstream sub-frame failure logs they would otherwise produce
 // in restricted-network environments. Kept deliberately narrow: anything
@@ -694,7 +620,7 @@ function isMicrosoftTelemetryHost(url) {
   // Fast path: avoid `new URL(...)` on every HTTPS request. The handler
   // fires for every request matched by `{ urls: ["https://*/*"] }`, so
   // skipping the parse for the overwhelmingly common non-telemetry case
-  // is measurable on chat-heavy sessions.
+  // is measurable on busy sessions.
   if (!url?.includes(MS_TELEMETRY_FAST_PATH)) return false;
   try {
     const hostname = new URL(url).hostname;
@@ -741,66 +667,25 @@ function onBeforeRequestHandler(details, callback) {
     callback({ cancel: true });
   } else {
     // Open request in hidden child window for authentication
-    const child = new BrowserWindow({ parent: window, show: false });
-    child.loadURL(details.url);
-    child.once("ready-to-show", () => {
-      child.destroy();
-    });
+    openHiddenAuthWindow(
+      () => new BrowserWindow({ parent: window, show: false }),
+      details.url
+    );
 
     aboutBlankRequestCount -= 1;
     callback({ cancel: true });
   }
 }
 
-// Outlook web app hosts. Their enforcing CSP is never touched, and they are the
-// only hosts accepted as URL arguments. Matched exactly or as a subdomain of an
-// entry; never match the bare outlook.com suffix, which also covers SafeLinks
-// redirectors (*.safelinks.protection.outlook.com).
-const OUTLOOK_DOMAINS = [
-  'outlook.office.com',
-  'outlook.office365.com',
-  'outlook.cloud.microsoft',
-  'outlook.live.com',
-];
-
 /**
- * Checks whether a URL belongs to an Outlook web app host.
- * Also handles Microsoft Cloud App Security (MCAS) proxy suffix.
+ * Whether a URL is an https page on an Outlook web app host (TEAMS_HOSTS in
+ * helpers/teamsHosts.js), exactly or as a subdomain, MCAS suffix stripped.
+ * Only these are accepted as URL arguments.
  */
-function isOutlookDomain(url) {
-  try {
-    const hostname = stripMcasSuffix(new URL(url).hostname);
-    return OUTLOOK_DOMAINS.some(d => hostname === d || hostname.endsWith('.' + d));
-  } catch {
-    return false;
-  }
-}
-
 function isOutlookAppUrl(url) {
-  return typeof url === 'string' && url.startsWith('https://') && isOutlookDomain(url);
-}
-
-// Microsoft Identity Platform login hostnames. When Teams opens a popup to
-// one of these it is requesting interactive re-authentication (e.g. the
-// "sign in again" banner). Kept separate from AUTH_DOMAINS because that
-// list includes broad domains used for cookie scoping; this narrower set
-// is only the endpoints that initiate an OAuth/OIDC interactive flow.
-const AUTH_LOGIN_DOMAINS = [
-  'login.microsoftonline.com',
-  'login.microsoft.com',
-  'login.live.com',
-];
-
-/**
- * Returns true when the URL targets a Microsoft Identity Platform login page.
- * Used to intercept re-auth popups that Teams opens from the "sign in again"
- * banner so they complete inside the Electron app instead of opening an
- * external browser window that Electron cannot observe.
- */
-function isAuthLoginUrl(url) {
+  if (typeof url !== 'string' || !url.startsWith('https://')) return false;
   try {
-    const hostname = stripMcasSuffix(new URL(url).hostname);
-    return AUTH_LOGIN_DOMAINS.some(d => hostname === d || hostname.endsWith('.' + d));
+    return hasAnyDomainSuffix(stripMcasSuffix(new URL(url).hostname), TEAMS_HOSTS);
   } catch {
     return false;
   }
@@ -815,17 +700,12 @@ function isAuthLoginUrl(url) {
  * Report-only headers are safe to strip since they should never block.
  */
 function stripCspForAuthPages(responseHeaders, url) {
-  if (isOutlookDomain(url)) return;
+  if (isTeamsContentUrl(url)) return;
 
   for (const key of Object.keys(responseHeaders)) {
     if (key.toLowerCase() === 'content-security-policy-report-only') {
-      let hostname;
-      try {
-        hostname = new URL(url).hostname;
-      } catch {
-        hostname = 'unknown';
-      }
-      console.debug(`[CSP] Stripping report-only header from: ${hostname}`);
+      // The host is not logged: it can name a tenant's identity provider.
+      console.debug('[CSP] Stripping report-only header from a non-Outlook page');
       delete responseHeaders[key];
     }
   }
@@ -874,12 +754,12 @@ function onNewWindow(details) {
     aboutBlankRequestCount += 1;
     return { action: "deny" };
   } else if (isAuthLoginUrl(details.url) && shouldInterceptAuthPopup()) {
-    // Teams is opening a direct-URL Microsoft login popup from a session
+    // The web app is opening a direct-URL Microsoft login popup from a session
     // that recently emitted auth-failure signals (see
     // shouldInterceptAuthPopup). Opening login.microsoftonline.com in an
     // external browser completes auth there but Electron never receives the
     // result, so trigger in-app recovery instead: clear stale auth state and
-    // reload Teams for a fresh interactive sign-in within the app. (The
+    // reload Outlook for a fresh interactive sign-in within the app. (The
     // stale-banner popup is usually about:blank-shaped and is handled in
     // onBeforeRequestHandler; this branch covers the direct-URL form.)
     // Login popups without a correlated failure signal (initial sign-in,
@@ -892,8 +772,43 @@ function onNewWindow(details) {
   return secureOpenLink(details);
 }
 
-function onPageTitleUpdated(_event, title) {
+// A custom app.title replaces the trailing "Outlook" in the window title
+// (Outlook titles its pages "Mail - <name> - Outlook"), or is appended when
+// the page omits it, so multiple instances can be told apart in taskbars and
+// Alt+Tab (#3035). The default leaves the page title untouched.
+function formatWindowTitle(title) {
+  const defaultTitle = "Microsoft Outlook";
+  const pageSuffix = "Outlook";
+  if (!config.appTitle || config.appTitle === defaultTitle) return title;
+  return title.endsWith(pageSuffix)
+    ? title.slice(0, -pageSuffix.length) + config.appTitle
+    : `${title} - ${config.appTitle}`;
+}
+
+function onPageTitleUpdated(event, title) {
   window.webContents.send("page-title", title);
+  // While another profile's view is shown its title owns the window, so
+  // Profile 0's background updates must not replace it (#3068).
+  if (titleOverride !== null) {
+    event.preventDefault();
+    return;
+  }
+  // The default app.title leaves Electron mirroring document.title.
+  const windowTitle = formatWindowTitle(title);
+  if (windowTitle !== title) {
+    event.preventDefault();
+    window.setTitle(windowTitle);
+  }
+}
+
+// Multi-account: ProfileViewManager passes the active profile view's page
+// title, or null when Profile 0 (the root webContents) is shown again. A
+// null while Profile 0 already owns the title leaves it alone.
+function setTitleOverride(title) {
+  if (title === null && titleOverride === null) return;
+  titleOverride = title;
+  if (!window || window.isDestroyed()) return;
+  window.setTitle(formatWindowTitle(title ?? window.webContents.getTitle()));
 }
 
 function onWindowClosed() {
@@ -908,21 +823,22 @@ function addEventHandlers() {
   // Electron on Linux lacks OS-level auth brokers (WAM/Keychain) that browsers
   // use to transparently refresh tokens, so we handle expiry ourselves.
   const { powerMonitor } = require("electron");
+  // Every live session: the root window's and, with multi-account, each
+  // profile view's.
   powerMonitor.on("resume", async () => {
     console.debug('[AUTH_RECOVERY] System resumed, checking auth cookies');
-    const result = await cleanExpiredAuthCookies(window.webContents.session);
-    if (result.expired > 0) {
-      console.info('[AUTH_RECOVERY] Cleaned expired cookies after resume', {
-        cleaned: result.cleaned,
-        expired: result.expired,
-      });
-      // Let Teams' own MSAL retry handle re-authentication rather than
-      // triggering full recovery which clears all auth state (issue #2364)
-    }
+    await authRecovery.cleanAfterResume();
   });
 
   window.on("page-title-updated", onPageTitleUpdated);
   window.webContents.setWindowOpenHandler(onNewWindow);
+  bindNavigationGuard(window.webContents);
+  // Keep in-app sign-in popups on their sign-in hosts (openerWebPreferences.js).
+  window.webContents.on("did-create-window", (child, details) => {
+    if (isInAppSignInUrl(details.url)) {
+      lockInAppSignInWindow(child.webContents);
+    }
+  });
   window.webContents.session.webRequest.onBeforeRequest(
     { urls: ["https://*/*"] },
     onBeforeRequestHandler
@@ -1001,24 +917,32 @@ function secureOpenLink(details) {
     action === 1
       ? {
           action: "allow",
-          overrideBrowserWindowOptions: {
-            modal: true,
-            useContentSize: true,
-            parent: window,
-          },
+          overrideBrowserWindowOptions: inAppLinkWindowOptions(window, details.url),
         }
       : { action: "deny" };
 
   if (action === 1) {
-    removePopupWindowMenu();
+    void removePopupWindowMenu();
   }
 
   return returnValue;
 }
 
 function openInBrowser(details) {
+  // The page chooses this URL, and the OS runs whatever is registered for its
+  // scheme, so only the schemes in helpers/externalUrl.js leave the app.
+  const scheme = schemeOf(details.url) ?? "unparseable";
+  if (!isSafeExternalUrl(details.url)) {
+    console.warn("[LINK] Refused to open a link with an unsupported scheme", { scheme });
+    return;
+  }
   if (config.defaultURLHandler.trim() === "") {
-    shell.openExternal(details.url);
+    // A scheme with no handling app rejects; uncaught, that reaches the
+    // process-wide unhandledRejection handler and exits the app.
+    // Only the scheme is logged: the OS error message can echo the URL.
+    shell.openExternal(details.url).catch(() => {
+      console.error("[LINK] Could not open link externally", { scheme });
+    });
   } else {
     execFile(
       config.defaultURLHandler.trim(),
@@ -1028,9 +952,11 @@ function openInBrowser(details) {
   }
 }
 
+// execFile puts the whole command line, link included, in error.message, so
+// only the exit code (or a code such as ENOENT) is logged.
 function openInBrowserErrorHandler(error) {
   if (error) {
-    console.error(`openInBrowserErrorHandler ${error.message}`);
+    console.error("[LINK] The configured URL handler failed", { code: error.code ?? "unknown" });
   }
 }
 

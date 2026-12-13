@@ -14,7 +14,7 @@ If you have access to the nodejs console, the fingerprint of the CA that cannot
 be validated will be printed out. You can then start outlook-for-linux again with
 
 ```bash
-outlook-for-linux --customCACertsFingerprints sha256/YOUR-CERTIFICATE-FINGERPRINT [--customCACertsFingerprints ANOTHER-FINGERPRINT-IF-NEEDED]
+outlook-for-linux --auth.customCACertificateFingerprints sha256/YOUR-CERTIFICATE-FINGERPRINT [--auth.customCACertificateFingerprints ANOTHER-FINGERPRINT-IF-NEEDED]
 ```
 
 If you already have the certificate in a file locally, you can calculate the
@@ -29,10 +29,12 @@ To have your custom certs recognized on every run, add them to your
 
 ```json
 {
-  "customCACertsFingerprints": [
-    "sha256/YOUR-CERTIFICATE-FINGERPRINT-HERE",
-    "sha256/ANOTHER-CERTIFICATE-FINGERPRINT-IF-NEEDED"
-  ]
+  "auth": {
+    "customCACertificateFingerprints": [
+      "sha256/YOUR-CERTIFICATE-FINGERPRINT-HERE",
+      "sha256/ANOTHER-CERTIFICATE-FINGERPRINT-IF-NEEDED"
+    ]
+  }
 }
 ```
 
@@ -53,7 +55,7 @@ The practical consequence differs by distribution:
     automatically for every user and no extra step is needed.
 
 :::note
-`customCACertsFingerprints` is checked on every TLS verification, so it also covers a proxy
+`auth.customCACertificateFingerprints` is checked on every TLS verification, so it also covers a proxy
 that intercepts every connection. Importing the CA into NSS, as below, is still the stricter
 option: the allowlist accepts the connection outright, which also bypasses Chromium's
 hostname check for it, whereas a CA trusted through NSS keeps every other check in place.
@@ -108,10 +110,10 @@ adjust the `-d sql:` path if you want to import there instead.
 
 #### Sandboxed packages
 
-If you run the app inside a sandbox that remaps `HOME` (for example a locally built Flatpak),
+If you run the app inside a sandbox that remaps `HOME` (for example the Snap package),
 the NSS database and the config file both live inside the sandbox's own home directory rather
 than your real one. Both candidate database paths above still apply, relative to the remapped
-home. A remapped config location is a common reason `customCACertsFingerprints` looks like it
+home. A remapped config location is a common reason `auth.customCACertificateFingerprints` looks like it
 is being ignored. See [Configuration](configuration.md) for the config locations.
 
 ## Corporate Certificate Scenarios
@@ -130,10 +132,14 @@ Many corporate environments use proxy servers with custom certificates:
 
 ```json
 {
-  "customCACertsFingerprints": [
-    "sha256/YOUR-CORPORATE-PROXY-CERT-FINGERPRINT"
-  ],
-  "proxyServer": "proxy.company.com:8080"
+  "auth": {
+    "customCACertificateFingerprints": [
+      "sha256/YOUR-CORPORATE-PROXY-CERT-FINGERPRINT"
+    ]
+  },
+  "network": {
+    "proxyServer": "proxy.company.com:8080"
+  }
 }
 ```
 
@@ -143,11 +149,13 @@ For environments with multiple custom CAs:
 
 ```json
 {
-  "customCACertsFingerprints": [
-    "sha256/YOUR-ROOT-CA-FINGERPRINT",
-    "sha256/YOUR-INTERMEDIATE-CA-FINGERPRINT",
-    "sha256/YOUR-PROXY-CA-FINGERPRINT"
-  ]
+  "auth": {
+    "customCACertificateFingerprints": [
+      "sha256/YOUR-ROOT-CA-FINGERPRINT",
+      "sha256/YOUR-INTERMEDIATE-CA-FINGERPRINT",
+      "sha256/YOUR-PROXY-CA-FINGERPRINT"
+    ]
+  }
 }
 ```
 
@@ -160,7 +168,7 @@ For environments with multiple custom CAs:
 Error: certificate verify failed: self signed certificate in certificate chain
 ```
 
-**Solution**: Add the self-signed certificate fingerprint to `customCACertsFingerprints`.
+**Solution**: Add the self-signed certificate fingerprint to `auth.customCACertificateFingerprints`.
 
 #### Unknown Certificate Authority
 ```

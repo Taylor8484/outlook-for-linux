@@ -10,7 +10,7 @@ This ADR was written in teams-for-linux, the project Outlook for Linux is based 
 
 ## Status
 
-✅ Accepted (2026-09-05)
+🔄 Superseded by [ADR-034](034-native-wayland-default.md) (2026-10-22) for deb, rpm and AppImage. Still the decision of record for snap.
 
 ## Context
 

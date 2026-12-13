@@ -12,6 +12,8 @@ This ADR was written in teams-for-linux, the project Outlook for Linux is based 
 
 Rejected
 
+Upstream later superseded this with its own ADR-036 and renamed `CLAUDE.md` to `AGENTS.md` (2026-11-07). This repository has not made that change and still uses `CLAUDE.md`.
+
 ## Context
 
 The project currently uses multiple instruction files for AI coding assistants:

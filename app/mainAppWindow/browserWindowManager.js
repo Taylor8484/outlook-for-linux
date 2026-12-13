@@ -1,10 +1,16 @@
-const { BrowserWindow, nativeImage, nativeTheme } = require("electron");
+
+const { BrowserWindow, nativeTheme } = require("electron");
 const path = require("node:path");
+const webauthnBackend = require("../webauthn/backendStatus");
 const windowStateKeeper = require("electron-window-state");
 const {
   collectPartitionsToClear,
   clearStorageForPartitions,
 } = require("../utils/storagePartitions");
+const TrayIconChooser = require("../browser/tools/trayIconChooser");
+
+const MIN_WINDOW_WIDTH = 400;
+const MIN_WINDOW_HEIGHT = 300;
 
 class BrowserWindowManager {
   constructor(properties) {
@@ -36,7 +42,7 @@ class BrowserWindowManager {
     windowState.manage(this.window);
 
     if (process.env.E2E_TESTING !== 'true') {
-      this.window.eval = globalThis.eval = function () { // eslint-disable-line no-eval
+      this.window.eval = globalThis.eval = function () {
         throw new Error("Sorry, this app does not support window.eval().");
       };
     }
@@ -52,7 +58,7 @@ class BrowserWindowManager {
    * @returns {Electron.NativeImage|undefined} The native image or undefined if no path
    */
   getIconImage(iconPath) {
-    return iconPath ? nativeImage.createFromPath(iconPath) : undefined;
+    return iconPath ? TrayIconChooser.windowImage(iconPath) : undefined;
   }
 
   createNewBrowserWindow(windowState) {
@@ -63,10 +69,15 @@ class BrowserWindowManager {
 
       width: windowState.width,
       height: windowState.height,
+      // electron-window-state accepts any positive size, so a window that was
+      // saved at 1x1 came back at 1x1 with no edge left to drag (#2996).
+      // Electron clamps both the restored size and later resizes to these.
+      minWidth: MIN_WINDOW_WIDTH,
+      minHeight: MIN_WINDOW_HEIGHT,
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#292929" : "#fff",
 
       show: false,
-      autoHideMenuBar: this.config.menubar == "auto",
+      autoHideMenuBar: this.config.menubar === "auto",
       icon: this.iconChooser ? this.getIconImage(this.iconChooser.getFile()) : undefined,
       frame: this.config.frame,
 
@@ -75,13 +86,16 @@ class BrowserWindowManager {
         preload: path.join(__dirname, "..", "browser", "preload.js"),
         plugins: true,
         spellcheck: true,
-        webviewTag: true,
+        webviewTag: false,
         // SECURITY: contextIsolation is off so preload.js can replace
         // window.Notification in the page's own context; compensated by IPC
         // validation (app/security/ipcValidator.js).
         contextIsolation: false,
         nodeIntegration: false,   // Secure: preload scripts don't need this
         sandbox: false,           // Required for system API access
+        // Read synchronously by the preload to hide WebAuthn from the page
+        // when no security-key backend will answer (backendStatus.js).
+        additionalArguments: webauthnBackend.rendererArguments(this.config),
       },
     });
   }

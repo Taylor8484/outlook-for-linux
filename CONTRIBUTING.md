@@ -26,10 +26,10 @@ npm start
 # Lint (required before every commit)
 npm run lint
 
-# Unit tests
+# Unit tests (fast, run before every commit)
 npm run test:unit
 
-# End-to-end tests (Playwright)
+# Run E2E tests (CI runs these on every PR)
 npm run test:e2e
 ```
 

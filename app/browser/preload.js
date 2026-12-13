@@ -1,11 +1,95 @@
+"use strict";
+// Strict mode is a security boundary here, not style: EventEmitter calls
+// listeners with `this` set to the raw ipcRenderer, and V8's stack-trace API
+// (CallSite.getThis) hands that receiver to page script running inside any
+// sloppy-mode frame. Every file that registers an ipcRenderer listener must be
+// strict (GHSA-58j7-22f8-6xqp; enforced by tests/unit/preloadIpcLeak.test.js).
+
 const { ipcRenderer } = require("electron");
+
+// Loaded here so it captures the native addEventListener before page script
+// runs; tools that guard handlers with isTrusted register through it.
+require("../helpers/nativeListener");
+
+// Must run before any page script probes window.PublicKeyCredential: with no
+// security-key backend, Microsoft's sign-in would offer a key and then hang
+// (see app/webauthn/backendStatus.js). A no-op unless the main process set
+// the flag.
+try {
+  require("./tools/webauthnOverride").neutralizeIfNoBackend();
+} catch (err) {
+  console.error("[WEBAUTHN] Could not hide WebAuthn from the page", { errClass: err?.name });
+}
+
+// #2677: Electron removed the non-standard `File.path` from dropped files, and
+// web apps that upload by native path reject them. Restore it via
+// webUtils.getPathForFile before the page's drop handler reads it, scoped to
+// the app hosts (helpers/teamsHosts.js) so the SSO/auth pages this window also
+// loads can't read local paths off dropped files.
+//
+// The same stripping hits pasted files: when a user copies an image file
+// in their file manager and pastes into the compose box, Chromium surfaces it
+// as a File on the paste event's clipboardData, and an upload by path — so
+// the paste fails the same way drag-drop used to. Restore the path on a
+// capture-phase paste listener too. Raw image-bit paste (screenshots) arrives
+// as a Blob with no path and is unaffected.
+try {
+  const { webUtils } = require("electron");
+  const { isTeamsHost } = require("../helpers/teamsHosts");
+  // Restore the non-standard `File.path` on every File in a FileList, in place.
+  // No-op for blob-backed files (screenshots) since webUtils only resolves a
+  // path for files that originated from the OS file list; those are left as-is.
+  const restoreFilePaths = (files) => {
+    if (!files?.length) {
+      return;
+    }
+    for (const file of files) {
+      if (file.path) {
+        continue;
+      }
+      try {
+        const path = webUtils.getPathForFile(file);
+        if (path) {
+          Object.defineProperty(file, "path", {
+            value: path,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      } catch {
+        // leave the file untouched if the path can't be resolved
+      }
+    }
+  };
+  globalThis.addEventListener(
+    "drop",
+    (event) => {
+      if (!isTeamsHost(globalThis.location.hostname)) {
+        return;
+      }
+      restoreFilePaths(event.dataTransfer?.files);
+    },
+    true,
+  );
+  globalThis.addEventListener(
+    "paste",
+    (event) => {
+      if (!isTeamsHost(globalThis.location.hostname)) {
+        return;
+      }
+      restoreFilePaths(event.clipboardData?.files);
+    },
+    true,
+  );
+} catch {
+  // webUtils unavailable
+}
 
 // Note: IPC validation handled by main process, no need for duplicate validation here
 globalThis.electronAPI = {
-  send: (channel, ...args) => {
-    return ipcRenderer.send(channel, ...args);
-  },
-
+  // Page script can read whatever this returns; main strips credentials
+  // before answering (config/rendererConfig.js, GHSA-58j7-22f8-6xqp).
   getConfig: () => ipcRenderer.invoke("get-config"),
 
   showNotification: (options) => {
@@ -39,36 +123,34 @@ globalThis.electronAPI = {
     return ipcRenderer.send("tray-update", { icon, flash });
   },
 
-  getZoomLevel: (partition) => {
-    if (typeof partition !== 'string' || partition.length > 100) {
-      return Promise.reject(new Error('Invalid partition'));
-    }
-    return ipcRenderer.invoke("get-zoom-level", partition);
-  },
-  saveZoomLevel: (data) => {
-    if (!data || typeof data !== 'object' || typeof data.level !== 'number') {
-      return Promise.reject(new Error('Invalid zoom data'));
-    }
-    return ipcRenderer.invoke("save-zoom-level", data);
-  },
-
   sessionType: process.env.XDG_SESSION_TYPE || "x11",
 };
 
 // Config is fetched asynchronously; the Notification override below reads it via closure
 let notificationConfig = null;
+const ProfileNotificationFlags = require("./notifications/profileNotificationFlags");
+const profileFlags = new ProfileNotificationFlags();
+ipcRenderer.on("profile-notification-flags", (_event, flags) => {
+  profileFlags.applyPush(flags);
+});
 ipcRenderer.invoke("get-config").then((config) => {
   notificationConfig = config;
   console.debug("Preload: Config loaded for notifications:", {
     notificationMethod: config?.notificationMethod,
     disableNotifications: config?.disableNotifications
   });
+  // The handler exists only with the multi-account flag on.
+  if (config?.multiAccount?.enabled) {
+    return profileFlags.pull(() =>
+      ipcRenderer.invoke("profile-get-notification-flags")
+    );
+  }
 }).catch((err) => {
   console.error("Preload: Failed to load config for notifications:", err);
 });
 
-// Create a Notification-like stub so Teams can manage lifecycle without errors.
-// Without addEventListener/close/dispatchEvent, Teams' internal state machine
+// Create a Notification-like stub so the web app can manage lifecycle without errors.
+// Without addEventListener/close/dispatchEvent, the web app's internal state machine
 // breaks after the first notification, causing subsequent ones to stop firing.
 function createNotificationStub() {
   const stub = {
@@ -97,6 +179,7 @@ function createNotificationStub() {
 }
 
 function playNotificationSound(notifSound) {
+  if (profileFlags.muted) return;
   // Skip renderer-side sound for "electron" method — the main process
   // notification service already plays the sound before showing the notification.
   const method = notificationConfig?.notificationMethod || "web";
@@ -113,6 +196,28 @@ function playNotificationSound(notifSound) {
   }
 }
 
+// Captured before page script runs: the page shares this JavaScript world
+// and could otherwise intercept the listener below and call it with a forged
+// event.
+const nativeAddEventListener = EventTarget.prototype.addEventListener;
+const reflectApply = Reflect.apply;
+
+// Multi-account: a click on a Chromium toast never reaches main, so report it
+// and let main bring this profile forward. isTrusted is unforgeable, which
+// keeps a page from switching profiles by dispatching a synthetic click.
+function reportWebNotificationClicks(notification) {
+  // The flag is read at click time, not here: config loads asynchronously,
+  // and a toast raised before it arrived must still route when clicked.
+  reflectApply(nativeAddEventListener, notification, [
+    "click",
+    (event) => {
+      if (event.isTrusted && notificationConfig?.multiAccount?.enabled) {
+        ipcRenderer.send("notification-web-clicked");
+      }
+    },
+  ]);
+}
+
 function createWebNotification(classicNotification, title, options) {
   const notifSound = {
     type: options.type,
@@ -126,7 +231,9 @@ function createWebNotification(classicNotification, title, options) {
   console.debug("Continues to default notification workflow");
   if (classicNotification) {
     try {
-      return new classicNotification(title, options);
+      const notification = new classicNotification(title, options);
+      reportWebNotificationClicks(notification);
+      return notification;
     } catch (err) {
       console.debug("Could not create native notification:", err);
       return null;
@@ -206,8 +313,18 @@ function createCustomNotification(title, options) {
       // Return dummy object to avoid Teams errors
       return { onclick: null, onclose: null, onerror: null };
     }
+    // A full stub, not the bare object above: this profile can be switched
+    // back on mid-session, and Teams stops notifying for good once its
+    // lifecycle calls fail on a returned object.
+    if (profileFlags.disableNotifications) {
+      return createNotificationStub();
+    }
 
-    options = options || {};
+    // A copy: Teams may reuse its options object, and a profile-derived
+    // `silent` must not outlive the mute.
+    options = { ...options };
+    // Covers the OS sound of web toasts and, via main, electron toasts.
+    if (profileFlags.muted) options.silent = true;
     options.icon = options.icon || ICON_BASE64;
     options.title = options.title || title;
     options.type = options.type || "new-message";
@@ -223,12 +340,14 @@ function createCustomNotification(title, options) {
     // Default to "web" if config not loaded yet
     const method = notificationConfig?.notificationMethod || "web";
 
+    // options.title already prefers the sender over the page title (see
+    // above); web and custom need it too, or they show the open chat (#2768).
     if (method === "custom") {
-      return createCustomNotification(title, options);
+      return createCustomNotification(options.title, options);
     }
 
     if (method === "web") {
-      const notification = createWebNotification(classicNotification, title, options);
+      const notification = createWebNotification(classicNotification, options.title, options);
       return notification || { onclick: null, onclose: null, onerror: null };
     }
 
@@ -249,7 +368,14 @@ function createCustomNotification(title, options) {
   console.debug("Preload: CustomNotification factory initialized");
 })();
 
-document.addEventListener('DOMContentLoaded', async () => {
+// Page script shares this world and can dispatch its own DOMContentLoaded, so
+// only the browser's event may run init, and only once: each run hands the raw
+// ipcRenderer to the modules again (GHSA-58j7-22f8-6xqp). A flag rather than
+// `once`, so a synthetic event fired first cannot use up the listener.
+let browserModulesStarted = false;
+document.addEventListener('DOMContentLoaded', async (event) => {
+  if (!event.isTrusted || browserModulesStarted) return;
+  browserModulesStarted = true;
   console.debug("Preload: DOMContentLoaded, initializing browser modules...");
   try {
     const config = await ipcRenderer.invoke("get-config");
@@ -266,22 +392,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     // NOTE: the unread-count event is handled by trayIconRenderer.js; a second
     // listener here previously caused duplicate IPC traffic and rendering.
 
+    // CRITICAL: `ipc: true` modules need ipcRenderer for IPC communication;
+    // trayIconRenderer and webauthnOverride must keep it (see CLAUDE.md, #1902).
+    // Every entry sets `ipc` itself: a missing own property would be read from
+    // Object.prototype, which page script controls.
     const modules = [
-      { name: "zoom", path: "./tools/zoom" },
-      { name: "shortcuts", path: "./tools/shortcuts" },
-      { name: "emulatePlatform", path: "./tools/emulatePlatform" },
-      { name: "webauthnOverride", path: "./tools/webauthnOverride" },
-      { name: "trayIconRenderer", path: "./tools/trayIconRenderer" },
+      { name: "zoom", path: "./tools/zoom", ipc: false },
+      { name: "shortcuts", path: "./tools/shortcuts", ipc: false },
+      { name: "emulatePlatform", path: "./tools/emulatePlatform", ipc: false },
+      { name: "webauthnOverride", path: "./tools/webauthnOverride", ipc: true },
+      { name: "trayIconRenderer", path: "./tools/trayIconRenderer", ipc: true },
     ];
 
-    // CRITICAL: These modules need ipcRenderer for IPC communication (see CLAUDE.md)
-    const modulesRequiringIpc = new Set(["trayIconRenderer", "webauthnOverride"]);
-
+    // An indexed loop over own properties, not for...of or Set.has: page script
+    // runs before this event and can patch the shared Array and Set built-ins
+    // to swap entries or flags while ipcRenderer is being handed out.
     let successCount = 0;
-    for (const module of modules) {
+    for (let i = 0; i < modules.length; i++) {
+      const module = modules[i];
       try {
         const moduleInstance = require(module.path);
-        if (modulesRequiringIpc.has(module.name)) {
+        if (module.ipc === true) {
           moduleInstance.init(config, ipcRenderer);
         } else {
           moduleInstance.init(config);

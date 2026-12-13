@@ -7,7 +7,7 @@
       "name": "appIcon",
       "type": "string",
       "default": "",
-      "description": "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu",
+      "description": "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak",
       "applyMode": "live",
       "deprecated": "use tray.icon instead"
     },
@@ -40,7 +40,8 @@
       "type": "string",
       "default": "*",
       "description": "Set auth-server-whitelist value",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.serverWhitelist instead"
     },
     {
       "name": "chromeUserAgent",
@@ -55,7 +56,8 @@
       "type": "array",
       "default": [],
       "description": "Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.customCACertificateFingerprints instead"
     },
     {
       "name": "customCSSLocation",
@@ -117,14 +119,16 @@
       "type": "string",
       "default": "",
       "description": "Custom Client Certs for corporate authentication (certificate must be in pkcs12 format)",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.clientCertificate.path instead"
     },
     {
       "name": "clientCertPassword",
       "type": "string",
       "default": "",
       "description": "Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format)",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.clientCertificate.password instead"
     },
     {
       "name": "closeAppOnCross",
@@ -139,7 +143,8 @@
       "type": "string",
       "default": "normal",
       "description": "Default urgency for new notifications (low/normal/critical)",
-      "applyMode": "live"
+      "applyMode": "live",
+      "deprecated": "use notifications.urgency instead"
     },
     {
       "name": "defaultURLHandler",
@@ -203,21 +208,24 @@
       "type": "boolean",
       "default": false,
       "description": "A flag to disable all notifications",
-      "applyMode": "live"
+      "applyMode": "live",
+      "deprecated": "use notifications.enabled instead"
     },
     {
       "name": "disableNotificationSound",
       "type": "boolean",
       "default": false,
       "description": "Disable notification sound",
-      "applyMode": "live"
+      "applyMode": "live",
+      "deprecated": "use notifications.sound.enabled instead"
     },
     {
       "name": "disableNotificationWindowFlash",
       "type": "boolean",
       "default": false,
       "description": "A flag indicates whether to disable window flashing when there is a notification",
-      "applyMode": "live"
+      "applyMode": "live",
+      "deprecated": "use notifications.windowFlash instead"
     },
     {
       "name": "notifications",
@@ -226,9 +234,17 @@
         "timeoutType": "default",
         "electron": {
           "clickAction": "show"
-        }
+        },
+        "enabled": true,
+        "sound": {
+          "enabled": true
+        },
+        "windowFlash": true,
+        "badgeCountEnabled": true,
+        "method": "web",
+        "urgency": "normal"
       },
-      "description": "Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either).",
+      "description": "Notification behaviour. timeoutType: how long notifications stay in the system notification center (Linux/Windows only). Choices: `default` (auto-clear per system policy) or `never` (persist until the user dismisses, useful on GNOME and other desktops that auto-remove notifications). Mirrors Electron's Notification timeoutType. May not be honoured by every notification daemon. electron.clickAction: what clicking a notification does when notificationMethod is `electron`. Choices: `show` (reveal the window and let Outlook open the item the notification came from, the default), `restore` (also un-minimise and focus, which helps on GNOME where a plain show does not raise the window) or `none` (do nothing, and do not open the item either). enabled, sound, windowFlash, badgeCountEnabled, method and urgency replace the deprecated disableNotifications, disableNotificationSound, disableNotificationWindowFlash, disableBadgeCount, notificationMethod and defaultNotificationUrgency options; the disable* booleans are inverted, so `disableNotifications: true` becomes `enabled: false`.",
       "applyMode": "restart",
       "fields": [
         {
@@ -251,6 +267,52 @@
             "restore",
             "none"
           ]
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "default": true,
+          "description": "Show notifications; set false to disable all notifications"
+        },
+        {
+          "path": "sound.enabled",
+          "type": "boolean",
+          "default": true,
+          "description": "Play the notification sound"
+        },
+        {
+          "path": "windowFlash",
+          "type": "boolean",
+          "default": true,
+          "description": "Flash the window when there is a notification"
+        },
+        {
+          "path": "badgeCountEnabled",
+          "type": "boolean",
+          "default": true,
+          "description": "Show the badge counter on the taskbar/dock icon"
+        },
+        {
+          "path": "method",
+          "type": "string",
+          "default": "web",
+          "description": "Notification method to be used by the application (web/electron/custom)",
+          "choices": [
+            "web",
+            "electron",
+            "custom"
+          ]
+        },
+        {
+          "path": "urgency",
+          "type": "string",
+          "default": "normal",
+          "description": "Default urgency for new notifications (low/normal/critical)",
+          "choices": [
+            "low",
+            "normal",
+            "critical"
+          ]
         }
       ]
     },
@@ -259,13 +321,14 @@
       "type": "boolean",
       "default": false,
       "description": "A flag indicates whether to disable the badge counter on the taskbar/dock icon",
-      "applyMode": "live"
+      "applyMode": "live",
+      "deprecated": "use notifications.badgeCountEnabled instead"
     },
     {
       "name": "disableGlobalShortcuts",
       "type": "array",
       "default": [],
-      "description": "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use",
+      "description": "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use",
       "applyMode": "restart",
       "deprecated": "use shortcuts.disableWhileFocused instead"
     },
@@ -311,6 +374,9 @@
           },
           "file": {
             "level": false
+          },
+          "ipc": {
+            "level": false
           }
         }
       },
@@ -328,6 +394,12 @@
           "type": "string|boolean",
           "default": false,
           "description": "electron-log level for the file transport (error/warn/info/verbose/debug/silly); false (the default) disables file logging."
+        },
+        {
+          "path": "transports.ipc.level",
+          "type": "string|boolean",
+          "default": false,
+          "description": "electron-log level for the IPC transport (error/warn/info/verbose/debug/silly); false (the default) disables forwarding main-process logs to renderer DevTools."
         }
       ]
     },
@@ -360,13 +432,24 @@
       "type": "string",
       "default": "web",
       "description": "Notification method to be used by the application (web/electron/custom)",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use notifications.method instead"
     },
     {
       "name": "customNotification",
       "type": "object",
       "default": {
-        "toastDuration": 5000
+        "toastDuration": 5000,
+        "width": 360,
+        "height": 110,
+        "position": "bottomRight",
+        "margin": 0,
+        "backgroundColor": "#2D2D2D",
+        "hoverBackgroundColor": "#3A3A3A",
+        "titleColor": "#FFFFFF",
+        "textColor": "#D1D1D1",
+        "titleFontSize": 14,
+        "bodyFontSize": 13
       },
       "description": "Custom in-app notification system configuration",
       "applyMode": "restart",
@@ -376,6 +459,72 @@
           "type": "number",
           "default": 5000,
           "description": "Time in milliseconds before a custom toast notification auto-dismisses."
+        },
+        {
+          "path": "width",
+          "type": "number",
+          "default": 360,
+          "description": "Toast width in pixels (200 to 1000)."
+        },
+        {
+          "path": "height",
+          "type": "number",
+          "default": 110,
+          "description": "Toast height in pixels (80 to 600). A taller toast shows more lines of the message."
+        },
+        {
+          "path": "position",
+          "type": "string",
+          "default": "bottomRight",
+          "description": "Screen corner the toast appears in.",
+          "choices": [
+            "bottomRight",
+            "topRight",
+            "bottomLeft",
+            "topLeft"
+          ]
+        },
+        {
+          "path": "margin",
+          "type": "number",
+          "default": 0,
+          "description": "Gap in pixels between the toast and the screen edges (0 to 500). Raise it if the toast covers a panel or dock."
+        },
+        {
+          "path": "backgroundColor",
+          "type": "string",
+          "default": "#2D2D2D",
+          "description": "Toast background, any CSS colour (e.g. \"#5B5FC7\")."
+        },
+        {
+          "path": "hoverBackgroundColor",
+          "type": "string",
+          "default": "#3A3A3A",
+          "description": "Toast background while the pointer is over it, any CSS colour."
+        },
+        {
+          "path": "titleColor",
+          "type": "string",
+          "default": "#FFFFFF",
+          "description": "Title text colour, any CSS colour."
+        },
+        {
+          "path": "textColor",
+          "type": "string",
+          "default": "#D1D1D1",
+          "description": "Message text colour, any CSS colour."
+        },
+        {
+          "path": "titleFontSize",
+          "type": "number",
+          "default": 14,
+          "description": "Title font size in pixels (8 to 40)."
+        },
+        {
+          "path": "bodyFontSize",
+          "type": "number",
+          "default": 13,
+          "description": "Message font size in pixels (8 to 40)."
         }
       ]
     },
@@ -392,15 +541,17 @@
       "type": "string",
       "default": null,
       "description": "Proxy Server with format address:port",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use network.proxyServer instead"
     },
     {
       "name": "network",
       "type": "object",
       "default": {
-        "disableQuic": true
+        "disableQuic": true,
+        "proxyServer": null
       },
-      "description": "Network configuration. disableQuic: Append Chromium's --disable-quic switch at startup. Defaults to true to work around issue #2518 (concurrent SharePoint downloads abort with ERR_QUIC_PROTOCOL_ERROR on the shared QUIC session). Set to false to re-enable QUIC if a future Chromium release fixes the underlying transport bug.",
+      "description": "Network configuration. disableQuic: Append Chromium's --disable-quic switch at startup. Defaults to true to work around issue #2518 (concurrent SharePoint downloads abort with ERR_QUIC_PROTOCOL_ERROR on the shared QUIC session). Set to false to re-enable QUIC if a future Chromium release fixes the underlying transport bug. proxyServer: proxy server with format address:port, replacing the deprecated proxyServer option.",
       "applyMode": "restart",
       "fields": [
         {
@@ -408,6 +559,12 @@
           "type": "boolean",
           "default": true,
           "description": "Append Chromium's --disable-quic switch at startup to work around QUIC protocol errors (issue #2518)."
+        },
+        {
+          "path": "proxyServer",
+          "type": "string",
+          "default": null,
+          "description": "Proxy Server with format address:port"
         }
       ]
     },
@@ -424,14 +581,16 @@
       "type": "string",
       "default": "",
       "description": "User to use for SSO basic auth.",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.basic.user instead"
     },
     {
       "name": "ssoBasicAuthPasswordCommand",
       "type": "string",
       "default": "",
       "description": "Command to execute to retrieve password for SSO basic auth.",
-      "applyMode": "restart"
+      "applyMode": "restart",
+      "deprecated": "use auth.basic.passwordCommand instead"
     },
     {
       "name": "trayIconEnabled",
@@ -501,16 +660,28 @@
         "webauthn": {
           "enabled": false,
           "debug": false,
-          "extraOrigins": []
+          "extraOrigins": [],
+          "backend": "fido2",
+          "browserPath": ""
         },
+        "allowLoopbackFor": [],
         "reauthRecovery": {
           "enabled": false
         },
         "clientCertificate": {
           "pinDialog": {
             "enabled": false
-          }
+          },
+          "path": "",
+          "password": ""
         },
+        "serverWhitelist": "*",
+        "basic": {
+          "user": "",
+          "passwordCommand": "",
+          "hosts": []
+        },
+        "customCACertificateFingerprints": [],
         "webLogin": {
           "user": "",
           "passwordCommand": "",
@@ -523,7 +694,7 @@
           "days": 400
         }
       },
-      "description": "Authentication configuration. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from ssoBasicAuth*, which drive the native HTTP Basic/NTLM dialog, not the web form.",
+      "description": "Authentication configuration. auth.allowLoopbackFor lists exact https sign-in origins (e.g. https://yourorg.okta.com for Okta FastPass) allowed to reach apps on this machine over localhost; it grants only that permission and is empty by default. auth.webauthn.enabled turns on hardware security key support on Linux (requires fido2-tools). auth.webauthn.debug enables verbose diagnostic logs, intended for beta testers only. auth.webauthn.extraOrigins adds exact https sign-in origins allowed to use hardware keys, for federated tenants whose FIDO2 prompt is served off the Microsoft login hosts. auth.webauthn.backend 'browser' (experimental) hands sign-in requests to a real Chrome, Edge, Chromium, Brave or Vivaldi instead of fido2-tools, which reaches a passkey on a phone (QR code); auth.webauthn.browserPath picks the browser. auth.reauthRecovery.enabled opts into in-app re-authentication recovery and is off by default. When on, a reliable MSAL InteractionRequired signal from Outlook or the Microsoft login pages automatically clears stale auth state and reloads to force a fresh interactive login, and a Microsoft login popup opened within an hour of such a signal is intercepted to recover in-app instead of opening externally; login popups from healthy flows (initial sign-in, consent and step-up prompts, adding an account) are never diverted. With multiAccount.enabled this is per profile: a failure in one profile clears and reloads only that profile. auth.clientCertificate.pinDialog.enabled (Linux only) shows a PIN dialog for smartcard / PKCS#11 client certificates and is off by default. auth.webLogin.* pre-fills the Microsoft/federated web sign-in page so you don't retype credentials each launch: auth.webLogin.user pre-fills the email/account field, auth.webLogin.passwordCommand runs a shell command (e.g. 'pass show outlook') and pre-fills its first stdout line into the password field (the app stores no secret), auth.webLogin.autoSubmit clicks through the steps, auth.webLogin.verifyMethod clicks the matching option on the MFA 'Verify your identity' page (e.g. 'Text'), and auth.webLogin.extraHosts adds login hosts beyond the Microsoft defaults. All off/empty by default. auth.keepMsalCacheEncryptionCookie keeps the MSAL cache encryption cookie across restarts. Distinct from auth.basic.*, which drive the native HTTP Basic/NTLM dialog, not the web form. auth.serverWhitelist, auth.basic.user, auth.basic.passwordCommand, auth.clientCertificate.path, auth.clientCertificate.password and auth.customCACertificateFingerprints replace the deprecated authServerWhitelist, ssoBasicAuthUser, ssoBasicAuthPasswordCommand, clientCertPath, clientCertPassword and customCACertsFingerprints options.",
       "applyMode": "restart",
       "fields": [
         {
@@ -551,22 +722,86 @@
           "description": "Enable verbose WebAuthn diagnostic logging, intended for beta testers troubleshooting key registration."
         },
         {
+          "path": "webauthn.backend",
+          "type": "string",
+          "default": "fido2",
+          "description": "Which backend answers security key and passkey requests on Linux: 'fido2' (default, USB keys through fido2-tools) or 'browser' (experimental: a real Chrome, Edge, Chromium, Brave or Vivaldi window opens for the request, with a throwaway profile, and shows its own dialog, including the QR code for a passkey on a phone; sign-in only, passkeys are registered in a browser).",
+          "choices": [
+            "fido2",
+            "browser"
+          ]
+        },
+        {
+          "path": "webauthn.browserPath",
+          "type": "string",
+          "default": "",
+          "description": "Browser for auth.webauthn.backend 'browser': an absolute path or a command on PATH. Empty (default) = the first of google-chrome-stable, google-chrome, microsoft-edge-stable, microsoft-edge, chromium, chromium-browser, brave-browser, vivaldi-stable, vivaldi found on PATH."
+        },
+        {
           "path": "webauthn.extraOrigins",
           "type": "array",
           "default": [],
           "description": "Extra sign-in origins allowed to use hardware security keys, in addition to the built-in Microsoft login origins (https://login.microsoftonline.com, https://login.microsoft.com, https://login.live.com). Add your federated IdP origin if the FIDO2 prompt happens off the Microsoft hosts. Exact https origins only: scheme, host and, where the IdP is not on 443, its port (e.g. 'https://sso.example.com' or 'https://sso.example.com:8443'). Wildcards, paths and http entries are ignored."
         },
         {
+          "path": "allowLoopbackFor",
+          "type": "array",
+          "default": [],
+          "description": "Exact https sign-in origins allowed to reach apps on this machine over localhost (Chromium local network access), e.g. https://yourorg.okta.com for Okta FastPass talking to Okta Verify. Grants only that permission, never camera, microphone, notifications or opening other apps. Empty by default (denied). Wildcards, paths and plaintext http are ignored."
+        },
+        {
           "path": "reauthRecovery.enabled",
           "type": "boolean",
           "default": false,
-          "description": "Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app."
+          "description": "Opt into in-app recovery from stale sessions by intercepting the stale 'sign in again' login popup and recovering in-app. With multiAccount.enabled, recovery acts only on the profile whose session failed."
         },
         {
           "path": "clientCertificate.pinDialog.enabled",
           "type": "boolean",
           "default": false,
           "description": "Show a PIN dialog for smartcard / PKCS#11 client certificates on Linux (issue #2639); off by default. Has no effect on macOS or Windows, which provide native PIN prompts."
+        },
+        {
+          "path": "clientCertificate.path",
+          "type": "string",
+          "default": "",
+          "description": "Custom Client Certs for corporate authentication (certificate must be in pkcs12 format)"
+        },
+        {
+          "path": "clientCertificate.password",
+          "type": "string",
+          "default": "",
+          "description": "Custom Client Certs password for corporate authentication (certificate must be in pkcs12 format)"
+        },
+        {
+          "path": "serverWhitelist",
+          "type": "string",
+          "default": "*",
+          "description": "Set auth-server-whitelist value"
+        },
+        {
+          "path": "basic.user",
+          "type": "string",
+          "default": "",
+          "description": "User to use for SSO basic auth."
+        },
+        {
+          "path": "basic.passwordCommand",
+          "type": "string",
+          "default": "",
+          "description": "Command to execute to retrieve password for SSO basic auth."
+        },
+        {
+          "path": "basic.hosts",
+          "type": "array",
+          "default": [],
+          "description": "Hostnames (or parent domains) allowed to receive the basic auth credentials or the login dialog, for example your ADFS host. Empty answers any HTTPS server that asks. Proxy challenges are always answered, and cleartext HTTP servers never are."
+        },
+        {
+          "path": "customCACertificateFingerprints",
+          "type": "array",
+          "default": [],
+          "description": "Array of custom CA Certs Fingerprints to allow SSL unrecognized signer or self signed certificate"
         },
         {
           "path": "webLogin.user",
@@ -666,7 +901,7 @@
           "path": "disableWhileFocused",
           "type": "array",
           "default": [],
-          "description": "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/api/accelerator for available accelerators to use"
+          "description": "Array of global shortcuts to disable while the app is in focus. See https://www.electronjs.org/docs/latest/tutorial/keyboard-shortcuts#accelerators for available accelerators to use"
         }
       ]
     },
@@ -691,9 +926,13 @@
       "name": "urlHandling",
       "type": "object",
       "default": {
-        "defaultHandler": ""
+        "defaultHandler": "",
+        "navigationLock": {
+          "enabled": false,
+          "extraOrigins": []
+        }
       },
-      "description": "How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option.",
+      "description": "How the app hands URLs to the desktop. Replaces the deprecated defaultURLHandler option. urlHandling.navigationLock keeps the Outlook window on the sites you trust: with enabled set to true, a navigation or redirect to any other site is blocked and a dialog names it; while it is off, such a navigation is only noted once in the log.",
       "applyMode": "restart",
       "fields": [
         {
@@ -701,6 +940,18 @@
           "type": "string",
           "default": "",
           "description": "Default application to be used to open the HTTP URLs"
+        },
+        {
+          "path": "navigationLock.enabled",
+          "type": "boolean",
+          "default": false,
+          "description": "Block the Outlook window, and each multi-account profile view, from navigating to or being redirected to a site outside the trusted ones: Outlook, the Microsoft sign-in hosts, your configured URL and profile URLs, the origins in navigationLock.extraOrigins and auth.webauthn.extraOrigins, and the hosts in auth.webLogin.extraHosts. A dialog names each blocked site. Off by default; while off, the first navigation to each such site is only noted in the log."
+        },
+        {
+          "path": "navigationLock.extraOrigins",
+          "type": "array",
+          "default": [],
+          "description": "Extra sign-in origins the navigation lock lets the Outlook window reach, for example your federated identity provider. Exact https origins only: scheme, host and, where the site is not on 443, its port (e.g. 'https://sso.example.com'). Wildcards, paths and http entries are ignored. Only used when navigationLock.enabled is true."
         }
       ]
     },
@@ -767,7 +1018,7 @@
           "path": "title",
           "type": "string",
           "default": "Microsoft Outlook",
-          "description": "A text to be suffixed with page title"
+          "description": "Window title suffix: replaces the trailing 'Outlook' in the page title when changed from the default, and is used as the tray tooltip"
         },
         {
           "path": "url",
@@ -869,7 +1120,7 @@
           "path": "icon",
           "type": "string",
           "default": "",
-          "description": "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu"
+          "description": "Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak"
         },
         {
           "path": "iconType",

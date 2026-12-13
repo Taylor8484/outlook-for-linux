@@ -1,5 +1,6 @@
 const { shell } = require("electron");
 const buildProfilesMenu = require("./profilesMenu");
+const themeIcon = require("./themeIcon");
 
 // Menu accelerators are registered on the window while the menu is attached,
 // so they take precedence over the page. Outlook on the web binds Ctrl+R
@@ -98,6 +99,17 @@ function getSettingsMenu(Menus) {
             }),
           ),
       },
+      // Most config options are restart-only, so the file is the interface.
+      // Its directory differs per packaging format (deb, snap, flatpak,
+      // source), which is not something anyone should have to look up.
+      {
+        label: "Open config file",
+        click: () => Menus.openConfigFile(),
+      },
+      {
+        label: "Open config folder",
+        click: () => Menus.openConfigFolder(),
+      },
     ],
   };
 }
@@ -110,6 +122,16 @@ function getAppIconMenu(Menus) {
       {
         label: "Choose App Icon…",
         click: () => Menus.chooseAppIcon(),
+      },
+      {
+        label: "Also use it for the taskbar and launcher",
+        type: "checkbox",
+        visible: themeIcon.supported(),
+        enabled: hasCustomIcon,
+        checked:
+          hasCustomIcon &&
+          themeIcon.installed({ windowClass: Menus.configGroup.startupConfig.class }),
+        click: () => Menus.toggleThemeIcon(),
       },
       {
         label: "Reset to default",
