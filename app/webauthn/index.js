@@ -25,6 +25,7 @@ const { requestPinPreCollect, requestPinModal } = require("./pinDialog");
 const { showTouchPrompt } = require("./touchPrompt");
 const { DEFAULT_ORIGINS, buildAllowedOrigins } = require("./originAllowlist");
 const { hasAnyDomainSuffix } = require("../helpers/teamsHosts");
+const { hasSubframeAtOrigin, resolveRpId } = require("./requestScope");
 const log = require("./log");
 
 // Defense-in-depth: only allow WebAuthn requests from known login origins.
@@ -165,14 +166,16 @@ function isAllowedOrigin(origin) {
  * removed for security reasons (see pinDialog.js header).
  *
  * @param {Electron.WebContents} sender
+ * @param {string} origin - the origin the key will sign for; its host is shown
+ *   in the dialog so the user can see which site is asking
  * @returns {Promise<string>}
  */
-async function collectPin(sender) {
+async function collectPin(sender, origin) {
   const parentWindow = BrowserWindow.fromWebContents(sender);
 
   // Strategy A: standalone window, pre-collect
   try {
-    return await requestPinPreCollect(parentWindow);
+    return await requestPinPreCollect(parentWindow, origin);
   } catch (error_) {
     log.warn("[WEBAUTHN:PIN] Strategy A failed", { errClass: log.classifyError(error_) });
     if (error_.message === "PIN entry cancelled") throw error_;
@@ -182,7 +185,7 @@ async function collectPin(sender) {
   // with contextIsolation: false, making it readable by third-party scripts.
 
   // Strategy C: modal dialog (fallback)
-  return requestPinModal(parentWindow);
+  return requestPinModal(parentWindow, origin);
 }
 
 /**
@@ -197,10 +200,16 @@ async function collectPin(sender) {
  * @param {object} options
  */
 async function handleWebauthnRequest(operation, event, options) {
+  // The frame that sent the message is the only record of who is asking. A
+  // frame that is already gone cannot be attributed, so it is refused rather
+  // than taken for whatever page the window shows now.
   let senderOrigin;
   try {
-    senderOrigin = event.senderFrame?.origin || new URL(event.sender.getURL()).origin;
+    senderOrigin = event.senderFrame?.origin;
   } catch {
+    senderOrigin = undefined;
+  }
+  if (typeof senderOrigin !== "string" || senderOrigin === "") {
     log.warn("[WEBAUTHN] Blocked request", { op: operation, reason: "no-origin" });
     return { success: false, error: "SecurityError: could not determine origin" };
   }
@@ -208,9 +217,10 @@ async function handleWebauthnRequest(operation, event, options) {
   // A ceremony started inside a login iframe is relayed through the main frame's
   // preload, so the IPC sender is the outer frame. The key has to sign the origin
   // of the frame that actually called navigator.credentials, or the relying party
-  // discards an assertion we consider successful (#2828). `frameOrigin` is the
-  // browser's own MessageEvent.origin for that frame, and is held to the same
-  // allowlist as the sender before anything signs it.
+  // discards an assertion we consider successful (#2828). `frameOrigin` is what
+  // the outer page reports for that frame. It is held to the same allowlist as
+  // the sender, and the sender must really have a subframe at that origin: the
+  // page shares the preload's JavaScript world and can report any origin it likes.
   const origin = options?.frameOrigin || senderOrigin;
   const relayed = origin !== senderOrigin;
 
@@ -223,6 +233,18 @@ async function handleWebauthnRequest(operation, event, options) {
     });
     return { success: false, error: "SecurityError: origin not allowed" };
   }
+
+  if (relayed && !hasSubframeAtOrigin(event.senderFrame, origin)) {
+    log.warn("[WEBAUTHN] Blocked request", { op: operation, reason: "relayed-frame-not-found" });
+    return { success: false, error: "SecurityError: origin not allowed" };
+  }
+
+  const rpId = resolveRpId(options?.rpId, origin, allowedOrigins);
+  if (rpId === null) {
+    log.warn("[WEBAUTHN] Blocked request", { op: operation, reason: "rp-id-not-allowed" });
+    return { success: false, error: "SecurityError: relying party ID not allowed for this origin" };
+  }
+  options = { ...options, rpId };
 
   // timeoutSec is the timeout the relying party asked for. It is the number that
   // tells us whether a slow ceremony (PIN entry plus waiting for the touch) can
@@ -283,7 +305,7 @@ async function handleWebauthnRequest(operation, event, options) {
     if (uvRequired || discoverableGet) {
       log.info("[WEBAUTHN] Collecting PIN upfront", { uvRequired, discoverableGet });
       const pinStartedAt = Date.now();
-      preCollectedPin = await collectPin(event.sender);
+      preCollectedPin = await collectPin(event.sender, origin);
       pinMs = Date.now() - pinStartedAt;
       log.info("[WEBAUTHN] PIN collected, proceeding with fido2-tools");
     }

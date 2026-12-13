@@ -5,13 +5,8 @@
 // sloppy-mode frame. Every file that registers an ipcRenderer listener must be
 // strict (GHSA-58j7-22f8-6xqp; enforced by tests/unit/preloadIpcLeak.test.js).
 //
-// The same holds for every module this file loads, directly or not, whether or
-// not it touches ipcRenderer. Node wraps a module in a function that takes
-// `require` as an argument, and the browser tools are loaded after page script
-// has run. A sloppy module that calls any shared built-in at its top level
-// (`new WeakMap()` is enough) lets a page that replaced that built-in read
-// `caller.arguments` and take `require`, which is code execution outside the
-// renderer. tests/unit/preloadModules.test.js walks the module graph.
+// Every module this file loads, directly or not, must be strict as well,
+// whether or not it touches ipcRenderer (tests/unit/preloadModules.test.js).
 
 const { ipcRenderer } = require("electron");
 

@@ -34,9 +34,10 @@ const log = require("./log");
  * @param {BrowserWindow|null} opts.parent - parent window when modal
  * @param {boolean} opts.alwaysOnTop - pin the window above others
  * @param {boolean} opts.focusAfterShow - call win.focus() after ready-to-show
+ * @param {string} [opts.origin] - origin asking for the PIN; its host is shown
  * @returns {Promise<string>}
  */
-function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTop, focusAfterShow }) {
+function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTop, focusAfterShow, origin }) {
   const logPrefix = `[WEBAUTHN:PIN] Strategy ${strategyLabel}`;
   log.info(`${logPrefix} (${strategyName}): showing ${modal ? "modal" : "standalone"} PIN window`);
 
@@ -62,8 +63,13 @@ function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTo
 
     let settled = false;
 
-    const onSubmit = (_event, pin) => {
-      if (settled) return;
+    // Both channels are shared by every open PIN window, so each window only
+    // answers its own page: otherwise one entry would settle them all, and a
+    // mistyped PIN would be spent once per pending request.
+    const isOwnEvent = (event) => !win.isDestroyed() && event?.sender === win.webContents;
+
+    const onSubmit = (event, pin) => {
+      if (settled || !isOwnEvent(event)) return;
       settled = true;
       cleanup();
       win.close();
@@ -71,8 +77,8 @@ function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTo
       resolve(pin);
     };
 
-    const onCancel = () => {
-      if (settled) return;
+    const onCancel = (event) => {
+      if (settled || !isOwnEvent(event)) return;
       settled = true;
       cleanup();
       win.close();
@@ -103,8 +109,31 @@ function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTo
       if (focusAfterShow) win.focus();
       log.debug(`${logPrefix}: ${focusAfterShow ? "window shown and focused" : "modal window shown"}`);
     });
+    // Show which site is asking. Set on dom-ready rather than passed as a query
+    // string, which keeps a window from showing on Wayland (see touchPrompt.js).
+    const site = siteOf(origin);
+    if (site) {
+      win.webContents.once("dom-ready", () => {
+        win.webContents.executeJavaScript(`
+          document.getElementById("site").textContent = ${JSON.stringify(site)};
+          document.getElementById("site-line").hidden = false;
+        `).catch(() => {
+          // The window can be closed while the script is still pending.
+          if (!win.isDestroyed()) log.warn("[WEBAUTHN:PIN] Could not show the requesting site");
+        });
+      });
+    }
     win.loadFile(path.join(__dirname, "pinDialog.html"));
   });
+}
+
+// Host shown in the dialog. Never logged: a sign-in host can name the tenant.
+function siteOf(origin) {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -113,9 +142,10 @@ function buildPinWindow({ strategyLabel, strategyName, modal, parent, alwaysOnTo
  * Called BEFORE spawning fido2-tools so there's no race.
  *
  * @param {BrowserWindow|null} _parentWindow - unused; kept for API symmetry with Strategy C
+ * @param {string} [origin] - origin asking for the PIN
  * @returns {Promise<string>}
  */
-function requestPinPreCollect(_parentWindow) {
+function requestPinPreCollect(_parentWindow, origin) {
   return buildPinWindow({
     strategyLabel: "A",
     strategyName: "pre-collect",
@@ -123,6 +153,7 @@ function requestPinPreCollect(_parentWindow) {
     parent: null, // standalone — avoids parent navigation issues
     alwaysOnTop: true,
     focusAfterShow: true,
+    origin,
   });
 }
 
@@ -132,9 +163,10 @@ function requestPinPreCollect(_parentWindow) {
  * Known issue: may flash and close during page transitions.
  *
  * @param {BrowserWindow|null} parentWindow
+ * @param {string} [origin] - origin asking for the PIN
  * @returns {Promise<string>}
  */
-function requestPinModal(parentWindow) {
+function requestPinModal(parentWindow, origin) {
   return buildPinWindow({
     strategyLabel: "C",
     strategyName: "modal-dialog",
@@ -142,6 +174,7 @@ function requestPinModal(parentWindow) {
     parent: parentWindow,
     alwaysOnTop: false,
     focusAfterShow: false,
+    origin,
   });
 }
 

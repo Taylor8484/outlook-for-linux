@@ -55,14 +55,9 @@ describe('preload.js modules passing ipcRenderer', () => {
 	});
 });
 
-// The Outlook window runs the preload in the page's own JavaScript world, and
-// Node passes `require` to every module as an argument of the function it
-// wraps the file in. A sloppy-mode module that calls a shared built-in at its
-// top level hands that function to page script through `caller` (and through
-// V8's CallSite.getFunction), and with it `require`: code execution outside
-// the renderer. It was reproduced through `new WeakMap()` at the top of
-// tools/shortcuts.js, which is loaded after page script has run. Strict mode
-// closes both routes, so every module the preload can load must be strict.
+// The Outlook window runs the preload in the page's own JavaScript world, so
+// sloppy-mode frames of preload code are visible to page script (see the note
+// at the top of preload.js). Every module the preload can load must be strict.
 describe('every module the preload loads is strict mode', () => {
 	const { existsSync } = require('node:fs');
 	const { dirname, relative } = require('node:path');
@@ -102,8 +97,7 @@ describe('every module the preload loads is strict mode', () => {
 			assert.match(
 				readFileSync(file, 'utf8'),
 				STRICT,
-				'A sloppy-mode module loaded by the preload exposes Node\'s `require` to page script. ' +
-					'Put "use strict"; first in the file.'
+				'Every module loaded by the preload must be strict mode. Put "use strict"; first in the file.'
 			);
 		});
 	}

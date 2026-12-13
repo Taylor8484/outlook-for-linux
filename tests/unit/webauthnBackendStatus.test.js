@@ -129,7 +129,16 @@ describe('hasFido2Tools', () => {
 describe('neutralizeIfNoBackend', () => {
   const TOOLS_DIR = path.join(__dirname, '..', '..', 'app', 'browser', 'tools');
   const source = fs.readFileSync(path.join(TOOLS_DIR, 'webauthnOverride.js'), 'utf8');
-  const requireFromTools = (id) => require(id.startsWith('.') ? path.resolve(TOOLS_DIR, id) : id);
+  // helpers/nativeListener captures the real EventTarget method, which refuses
+  // the plain object used as `window` here, so a stand-in registers on it.
+  const NATIVE_LISTENER = require.resolve('../../app/helpers/nativeListener');
+  const requireFromTools = (id) => {
+    const resolved = id.startsWith('.') ? path.resolve(TOOLS_DIR, id) : id;
+    if (id.startsWith('.') && require.resolve(resolved) === NATIVE_LISTENER) {
+      return { addNativeListener: (target, type, handler) => target.addEventListener(type, handler) };
+    }
+    return require(resolved);
+  };
 
   function load() {
     const passwordCalls = [];

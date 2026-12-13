@@ -573,7 +573,17 @@ const credentialResponse = {
 // The tool is loaded by the preload with a plain CommonJS require, so its own
 // relative requires have to resolve from its real directory, not the test's.
 const TOOLS_DIR = path.join(__dirname, '..', '..', 'app', 'browser', 'tools');
-const requireFromTools = (id) => require(id.startsWith('.') ? path.resolve(TOOLS_DIR, id) : id);
+// helpers/nativeListener captures the real EventTarget method, which refuses the
+// plain objects these tests use as `window`, so it is replaced by a stand-in
+// that registers on the fake window.
+const NATIVE_LISTENER = require.resolve('../../app/helpers/nativeListener');
+const requireFromTools = (id) => {
+	const resolved = id.startsWith('.') ? path.resolve(TOOLS_DIR, id) : id;
+	if (id.startsWith('.') && require.resolve(resolved) === NATIVE_LISTENER) {
+		return { addNativeListener: (target, type, handler) => target.addEventListener(type, handler) };
+	}
+	return require(resolved);
+};
 
 describe('WebAuthn main-frame override', () => {
 	const override = readFileSync(path.join(TOOLS_DIR, 'webauthnOverride.js'), 'utf8');
@@ -1102,6 +1112,7 @@ describe('WebAuthn origin allowlist - auth.webauthn.extraOrigins', () => {
 		return async function relayAccepts(origin) {
 			const before = relayed.length;
 			await messageListener({
+				isTrusted: true,
 				origin,
 				data: { type: 'webauthn-request', id: 'request-id', channel: 'webauthn:get', data: {} },
 				source: { postMessage: () => relayed.push(origin) },
@@ -1374,7 +1385,7 @@ describe('WebAuthn missing key - wait for one before the PIN', () => {
 	// checked for the key.
 	const invokeGet = () => handlers.get('webauthn:get')(
 		{ senderFrame: { origin: ORIGIN }, sender: { getURL: () => ORIGIN } },
-		{ challenge: 'Y2hhbGxlbmdl', rpId: 'example.com', userVerification: 'required', allowCredentials: [] },
+		{ challenge: 'Y2hhbGxlbmdl', rpId: 'login.microsoft.com', userVerification: 'required', allowCredentials: [] },
 	);
 
 	before(async () => {
@@ -1502,7 +1513,7 @@ describe('WebAuthn IPC gate - relayed ceremony origins', () => {
 	// skips PIN collection, so the request reaches the gate and then the backend.
 	const GET_OPTIONS = {
 		challenge: 'Y2hhbGxlbmdl',
-		rpId: 'example.com',
+		rpId: 'login.microsoft.com',
 		userVerification: 'preferred',
 		allowCredentials: [{ id: 'Y3JlZA', type: 'public-key' }],
 	};
@@ -1513,10 +1524,15 @@ describe('WebAuthn IPC gate - relayed ceremony origins', () => {
 	 * @param {string} [frameOrigin] - origin of the subframe that started the
 	 *   ceremony; omitted for a non-relayed, main-frame ceremony
 	 */
-	async function invokeGet(senderOrigin, frameOrigin) {
+	async function invokeGet(senderOrigin, frameOrigin, subframeOrigins = frameOrigin ? [frameOrigin] : [], rpId = undefined) {
 		backendCalls.length = 0;
-		const event = { senderFrame: { origin: senderOrigin }, sender: { getURL: () => senderOrigin } };
+		// The sender's frame tree, as Electron reports it: the frame itself plus
+		// the subframes the test says the page really has.
+		const senderFrame = { origin: senderOrigin };
+		senderFrame.framesInSubtree = [senderFrame, ...subframeOrigins.map((origin) => ({ origin }))];
+		const event = { senderFrame, sender: { getURL: () => senderOrigin } };
 		const options = frameOrigin ? { ...GET_OPTIONS, frameOrigin } : { ...GET_OPTIONS };
+		if (rpId !== undefined) options.rpId = rpId;
 		return handlers.get('webauthn:get')(event, options);
 	}
 
@@ -1563,6 +1579,41 @@ describe('WebAuthn IPC gate - relayed ceremony origins', () => {
 		assert.strictEqual(result.success, false);
 		assert.match(result.error, /SecurityError/);
 		assert.strictEqual(backendCalls.length, 0);
+	});
+
+	// The outer page shares the preload's world and can report any origin for a
+	// relayed ceremony, so the sender must really have a subframe there.
+	it('blocks a relay naming an allowed origin the sender has no frame at', async () => {
+		const result = await invokeGet(CORPORATE_ORIGIN, MICROSOFT_LOGIN_ORIGIN, []);
+
+		assert.strictEqual(result.success, false);
+		assert.match(result.error, /SecurityError/);
+		assert.strictEqual(backendCalls.length, 0, 'the security key must never be reached');
+	});
+
+	it('blocks a request whose sender frame is gone', async () => {
+		backendCalls.length = 0;
+		const event = { senderFrame: null, sender: { getURL: () => MICROSOFT_LOGIN_ORIGIN } };
+		const result = await handlers.get('webauthn:get')(event, { ...GET_OPTIONS });
+
+		assert.strictEqual(result.success, false);
+		assert.match(result.error, /SecurityError/);
+		assert.strictEqual(backendCalls.length, 0);
+	});
+
+	it('blocks a relying party ID that belongs to an unrelated site', async () => {
+		const result = await invokeGet(CORPORATE_ORIGIN, undefined, [], 'github.com');
+
+		assert.strictEqual(result.success, false);
+		assert.match(result.error, /relying party ID/);
+		assert.strictEqual(backendCalls.length, 0);
+	});
+
+	it('gives a request without a relying party ID the host of its origin', async () => {
+		const result = await invokeGet(CORPORATE_ORIGIN, undefined, [], '');
+
+		assert.strictEqual(result.success, true);
+		assert.strictEqual(backendCalls[0].rpId, 'sso.example.com');
 	});
 
 	// Topology 1: the corporate IdP is the top-level page, which is what #2931
@@ -1630,7 +1681,7 @@ describe('WebAuthn browser backend - abort when the page goes away', () => {
 	const makeSender = () => Object.assign(new EventEmitter(), { isDestroyed: () => false });
 	const invokeGet = (sender) => handlers.get('webauthn:get')(
 		{ senderFrame: { origin: ORIGIN }, sender },
-		{ challenge: 'Y2hhbGxlbmdl', rpId: 'example.com', allowCredentials: [] },
+		{ challenge: 'Y2hhbGxlbmdl', rpId: 'login.microsoft.com', allowCredentials: [] },
 	);
 	const tick = () => new Promise((resolve) => setImmediate(resolve));
 
