@@ -10,7 +10,7 @@ For configuration examples, file locations, and platform-specific notes, see the
 
 | Option | Type | Default | Description | Apply |
 |--------|------|---------|-------------|-------|
-| `appIcon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak **Deprecated:** use tray.icon instead | `live` |
+| `appIcon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap **Deprecated:** use tray.icon instead | `live` |
 | `appIconType` | `string` | `"default"` | Type of tray icon to be used **Deprecated:** use tray.iconType instead | `restart` |
 | `appTitle` | `string` | `"Microsoft Outlook"` | A text to be suffixed with page title **Deprecated:** use app.title instead | `restart` |
 | `alwaysOnTop` | `boolean` | `true` | Keep the pop-out window always on top of other windows. **Deprecated:** use window.alwaysOnTop instead | `restart` |
@@ -242,7 +242,7 @@ Object options group several related settings. The tables below list each nested
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `tray.enabled` | `boolean` | `true` | Enable tray icon |
-| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap or Flatpak |
+| `tray.icon` | `string` | `""` | Custom app icon (PNG) for the tray, the window icon on Windows and Linux, and the dock on macOS. Also settable from the App Icon menu, which on Linux can also copy it into the user icon theme (~/.local/share/icons) so the taskbar and launcher follow; those files outlive the package and are not written under Snap |
 | `tray.iconType` | `string` | `"default"` | Type of tray icon to be used |
 | `tray.useMutationTitleLogic` | `boolean` | `true` | Use MutationObserver to update counter from title |
 

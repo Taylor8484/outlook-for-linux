@@ -1,7 +1,12 @@
 # Background Portal
 
 Bare-minimum integration with `org.freedesktop.portal.Background`
-(issue [#2815](https://github.com/IsmaelMartinez/teams-for-linux/issues/2815)).
+(upstream issue [#2815](https://github.com/IsmaelMartinez/teams-for-linux/issues/2815)).
+
+Inherited from teams-for-linux. Outlook for Linux does not publish a Flatpak
+(it ships deb, rpm, AppImage, tar.gz and snap), so this module only does
+anything in a Flatpak you build yourself; in every shipped package it is a
+no-op.
 
 On startup, when running inside a Flatpak sandbox (`FLATPAK_ID` set), the
 module calls `RequestBackground` with a static reason and, when the portal is
@@ -26,7 +31,7 @@ What this does and does not change:
   management, and the portal reads a missing `autostart` option as an
   explicit `false`, so it unlinked
   `~/.config/autostart/<app-id>.desktop` on every launch
-  ([#2936](https://github.com/IsmaelMartinez/teams-for-linux/issues/2936)).
+  (upstream [#2936](https://github.com/IsmaelMartinez/teams-for-linux/issues/2936)).
   There is no way to opt out of that, so the module reads whether the user has
   autostart on, counting `Hidden=true` and `X-GNOME-Autostart-enabled=false` as
   off, and sends the same state back. An entry that is present but disabled is

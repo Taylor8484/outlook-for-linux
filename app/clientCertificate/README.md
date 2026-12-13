@@ -1,6 +1,6 @@
 # Client Certificate (Smartcard / NSS PIN)
 
-On Linux, Chromium asks the embedding application for a PKCS#11 token password (PIN) when a client certificate stored on a smartcard needs unlocking. This module registers `app.setClientCertRequestPasswordHandler` (Electron 33+) and shows that PIN dialog. Without it, smartcard-backed client-certificate authentication fails silently: NSS never receives the PIN and the certificate is never presented. See issue #2639.
+On Linux, Chromium asks the embedding application for a PKCS#11 token password (PIN) when a client certificate stored on a smartcard needs unlocking. This module registers `app.setClientCertRequestPasswordHandler` (Electron 33+) and shows that PIN dialog. Without it, smartcard-backed client-certificate authentication fails silently: NSS never receives the PIN and the certificate is never presented. See upstream issue #2639.
 
 The feature is Linux only and off by default. It has no effect on macOS or Windows, which ship native PIN prompts. Enable it with the `auth.clientCertificate.pinDialog.enabled` flag (a restart is required):
 

@@ -29,7 +29,7 @@ window's `contentView` as the **topmost** child.
 An earlier upstream iteration (in teams-for-linux) used a full-width top strip; on the root profile it
 overlapped Teams' global search + back/forward, and every alternative top-band
 position hit some Teams control (search center, nav left, account menu right)
-(#2661 review). Teams' **bottom-left** is empty, so the pill lives there and
+(upstream #2661 review). Teams' **bottom-left** is empty, so the pill lives there and
 covers nothing. A native title-bar button isn't an option on Linux — with the
 native frame the window controls are WM-drawn, and going frameless to draw them
 ourselves is a CSD/SSD minefield, explicitly out of scope.

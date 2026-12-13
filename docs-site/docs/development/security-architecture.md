@@ -45,7 +45,7 @@ webPreferences: {
 
 ### Compensating Security Controls
 
-#### IPC Channel Validation
+#### 1. IPC Channel Validation
 
 **Implementation**: `app/security/ipcValidator.js` and `app/security/ipcSecurity.js`
 
@@ -69,7 +69,7 @@ function validateIpcChannel(channel, payload = null) {
 }
 ```
 
-#### Origin Allowlists for Sensitive Features
+#### 2. Origin Allowlists for Sensitive Features
 
 Features that act on credentials only run against known sign-in origins:
 
@@ -78,7 +78,7 @@ Features that act on credentials only run against known sign-in origins:
 
 **Protection**: Prevents an arbitrary page loaded in the window from triggering credential flows.
 
-#### Hardened Secondary Windows
+#### 3. Hardened Secondary Windows
 
 App-owned windows that do not need access to the Outlook page run with full isolation (`contextIsolation: true`, `sandbox: true` where supported, `nodeIntegration: false`):
 
@@ -88,7 +88,7 @@ App-owned windows that do not need access to the Outlook page run with full isol
 
 Secrets such as smartcard or security-key PINs are collected in these windows and never enter the Outlook renderer ([ADR-021](adr/021-webauthn-fido2-linux.md), [ADR-024](adr/024-smartcard-pkcs11-pin-dialog.md)).
 
-#### Process Error Handlers
+#### 4. Process Error Handlers
 
 **Implementation**: `app/index.js` (top-level)
 
@@ -99,7 +99,7 @@ Secrets such as smartcard or security-key PINs are collected in these windows an
 
 **Protection**: Prevents silent process termination and provides diagnostic output for crash reports.
 
-#### Input Sanitization for External Commands
+#### 5. Input Sanitization for External Commands
 
 **Implementation**: `app/mainAppWindow/browserWindowManager.js`
 
@@ -108,7 +108,7 @@ Secrets such as smartcard or security-key PINs are collected in these windows an
 
 **Protection**: Defense-in-depth against edge cases in user-configured commands receiving untrusted data from the web app.
 
-#### Log Sanitization
+#### 6. Log Sanitization
 
 **Implementation**: `app/utils/logSanitizer.js`, hooked into electron-log by `app/config/logger.js`
 

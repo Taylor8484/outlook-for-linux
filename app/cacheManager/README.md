@@ -1,6 +1,6 @@
 # Cache Manager
 
-Prevents cache corruption issues by automatically cleaning cache when it grows too large (issue #1756).
+Prevents cache corruption issues by automatically cleaning cache when it grows too large (upstream issue #1756).
 
 ## Key Features
 

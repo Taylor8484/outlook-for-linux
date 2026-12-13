@@ -4,7 +4,7 @@ Surfaces Electron `DownloadItem` lifecycle as user-visible feedback. Without a
 `session.on('will-download', …)` handler, Electron saves files to the default
 download directory silently, with no progress indicator, no completion toast,
 and no "show in folder" affordance — making downloads invisible to the user
-(issue #2512).
+(upstream issue #2512).
 
 ## DownloadManager Class
 

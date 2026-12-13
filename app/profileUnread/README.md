@@ -16,13 +16,9 @@ profile on screen.
   asks the active surface's renderer to composite the summed count
   (`render-aggregate-badge` → `aggregate-badge-rendered`, reusing
   `trayIconRenderer`'s canvas path — main has no canvas). With everything at
-  zero the icon is the plain one, unless the presence overlay is on
-  (`media.showStatusOnDockIcon`): then main asks for a zero-count composite
-  too, because the renderer draws the presence dot even with nothing unread.
-  That dot belongs to the **selected** profile — the one the render bridge
-  targets — so with the overlay on no icon is reused from a bucket's own
-  cache, and a profile switch re-renders (`refresh()`) even though neither a
-  count nor a status changed: both are deduped by the renderer.
+  zero the icon is the plain one. (Upstream also draws a presence dot here;
+  this fork has no presence overlay, so `app/index.js` passes
+  `wantsPresenceOverlay: () => false` and that path never runs.)
 - **Switcher pill** = `unreadByProfile()` pushed through `onUnreadChanged`
   whenever a count changes (never per tick); `ProfileViewManager` forwards it
   on `profile-switcher-unread` for the pill's dot and per-row badges.
