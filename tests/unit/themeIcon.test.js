@@ -52,10 +52,10 @@ describe('themeIcon', { skip: process.platform !== 'linux' }, () => {
     getSize: () => ({ width, height }),
     resize: (opts) => ({ toPNG: () => Buffer.from(JSON.stringify({ ...opts, tag })) }),
   });
-  const iconPath = (size, name = 'teams-for-linux') =>
+  const iconPath = (size, name = 'outlook-for-linux') =>
     path.join(tmp, 'icons', 'hicolor', `${size}x${size}`, 'apps', `${name}.png`);
   const readIcon = (size, name) => JSON.parse(fs.readFileSync(iconPath(size, name), 'utf8'));
-  const manifest = () => JSON.parse(fs.readFileSync(path.join(tmp, 'teams-for-linux', 'theme-icon.json'), 'utf8'));
+  const manifest = () => JSON.parse(fs.readFileSync(path.join(tmp, 'outlook-for-linux', 'theme-icon.json'), 'utf8'));
   const writeDesktop = (file, text) => {
     const apps = path.join(tmp, 'applications');
     fs.mkdirSync(apps, { recursive: true });
@@ -75,7 +75,7 @@ describe('themeIcon', { skip: process.platform !== 'linux' }, () => {
     assert.strictEqual(themeIcon.remove(), true);
     assert.ok(!fs.existsSync(iconPath(48)));
     assert.strictEqual(themeIcon.installed(), false);
-    assert.ok(!fs.existsSync(path.join(tmp, 'teams-for-linux', 'theme-icon.json')));
+    assert.ok(!fs.existsSync(path.join(tmp, 'outlook-for-linux', 'theme-icon.json')));
   });
 
   it('removes only the files it wrote itself', () => {
@@ -100,7 +100,7 @@ describe('themeIcon', { skip: process.platform !== 'linux' }, () => {
     assert.strictEqual(themeIcon.install(fakeImage(64, 64, 'second')), true);
     assert.strictEqual(fs.readFileSync(iconPath(48), 'utf8'), 'hand placed');
     assert.strictEqual(readIcon(64).tag, 'second');
-    assert.strictEqual(manifest()['teams-for-linux'].length, 9);
+    assert.strictEqual(manifest()['outlook-for-linux'].length, 9);
 
     themeIcon.remove();
     assert.strictEqual(fs.readFileSync(iconPath(48), 'utf8'), 'hand placed');
@@ -127,23 +127,23 @@ describe('themeIcon', { skip: process.platform !== 'linux' }, () => {
     assert.strictEqual(themeIcon.install(fakeImage(64, 64, 'second')), false);
     for (const size of [16, 48, 64, 512]) assert.strictEqual(readIcon(size).tag, 'first');
     assert.ok(!fs.existsSync(`${iconPath(16)}.tmp-${process.pid}`));
-    assert.strictEqual(manifest()['teams-for-linux'].length, 10);
+    assert.strictEqual(manifest()['outlook-for-linux'].length, 10);
     assert.strictEqual(signals.length, 0);
   });
 
   it('keeps one manifest entry per icon name so profiles do not clobber each other', () => {
-    writeDesktop('teams-for-linux.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux\nIcon=teams-for-linux\n');
-    writeDesktop('work.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux --class teams-work\nIcon=teams-work\nStartupWMClass=teams-work\n');
+    writeDesktop('outlook-for-linux.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux\nIcon=outlook-for-linux\n');
+    writeDesktop('work.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux --class outlook-work\nIcon=outlook-work\nStartupWMClass=outlook-work\n');
     const themeIcon = require(modulePath);
-    const work = { windowClass: 'teams-work' };
+    const work = { windowClass: 'outlook-work' };
 
     themeIcon.install(fakeImage(64, 64, 'default'));
     themeIcon.install(fakeImage(64, 64, 'work'), work);
-    assert.deepStrictEqual(Object.keys(manifest()).sort(), ['teams-for-linux', 'teams-work']);
-    assert.strictEqual(readIcon(32, 'teams-work').tag, 'work');
+    assert.deepStrictEqual(Object.keys(manifest()).sort(), ['outlook-for-linux', 'outlook-work']);
+    assert.strictEqual(readIcon(32, 'outlook-work').tag, 'work');
 
     assert.strictEqual(themeIcon.remove(work), true);
-    assert.ok(!fs.existsSync(iconPath(32, 'teams-work')));
+    assert.ok(!fs.existsSync(iconPath(32, 'outlook-work')));
     assert.strictEqual(readIcon(32).tag, 'default');
     assert.strictEqual(themeIcon.installed(), true);
     assert.strictEqual(themeIcon.installed(work), false);
@@ -153,30 +153,30 @@ describe('themeIcon', { skip: process.platform !== 'linux' }, () => {
     writeDesktop('other.desktop', `Exec=${process.execPath} %U\nIcon=other\n`);
     assert.strictEqual(require(modulePath).iconName(), 'other');
 
-    writeDesktop('teams-for-linux.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux\nIcon=teams-for-linux\n');
+    writeDesktop('outlook-for-linux.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux\nIcon=outlook-for-linux\n');
     delete require.cache[modulePath];
-    assert.strictEqual(require(modulePath).iconName(), 'teams-for-linux');
+    assert.strictEqual(require(modulePath).iconName(), 'outlook-for-linux');
 
-    writeDesktop('work.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux --class teams-work\nIcon=teams-work\nStartupWMClass=teams-work\n');
+    writeDesktop('work.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux --class outlook-work\nIcon=outlook-work\nStartupWMClass=outlook-work\n');
     delete require.cache[modulePath];
-    assert.strictEqual(require(modulePath).iconName({ windowClass: 'teams-work' }), 'teams-work');
-    assert.strictEqual(require(modulePath).iconName({ windowClass: null }), 'teams-for-linux');
+    assert.strictEqual(require(modulePath).iconName({ windowClass: 'outlook-work' }), 'outlook-work');
+    assert.strictEqual(require(modulePath).iconName({ windowClass: null }), 'outlook-for-linux');
   });
 
   it('matches the whole window class, not a launcher whose class only starts with it', () => {
-    writeDesktop('extra.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux --class teams-work-extra\nIcon=teams-extra\nStartupWMClass=teams-work-extra\n');
-    writeDesktop('work.desktop', 'Exec=/opt/teams-for-linux/teams-for-linux --class teams-work\nIcon=teams-work\nStartupWMClass=teams-work\n');
+    writeDesktop('extra.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux --class outlook-work-extra\nIcon=teams-extra\nStartupWMClass=outlook-work-extra\n');
+    writeDesktop('work.desktop', 'Exec=/opt/outlook-for-linux/outlook-for-linux --class outlook-work\nIcon=outlook-work\nStartupWMClass=outlook-work\n');
     const { iconName } = require(modulePath);
-    assert.strictEqual(iconName({ windowClass: 'teams-work' }), 'teams-work');
-    assert.strictEqual(iconName({ windowClass: 'teams-work-extra' }), 'teams-extra');
-    assert.strictEqual(iconName({ windowClass: 'teams' }), 'teams-for-linux');
+    assert.strictEqual(iconName({ windowClass: 'outlook-work' }), 'outlook-work');
+    assert.strictEqual(iconName({ windowClass: 'outlook-work-extra' }), 'teams-extra');
+    assert.strictEqual(iconName({ windowClass: 'teams' }), 'outlook-for-linux');
   });
 
   it('falls back to the default name when the desktop file icon is not a plain name', () => {
     for (const icon of ['../../escape', '/usr/share/pixmaps/x.png', 'a b']) {
-      writeDesktop('teams-for-linux.desktop', `Icon=${icon}\n`);
+      writeDesktop('outlook-for-linux.desktop', `Icon=${icon}\n`);
       delete require.cache[modulePath];
-      assert.strictEqual(require(modulePath).iconName(), 'teams-for-linux');
+      assert.strictEqual(require(modulePath).iconName(), 'outlook-for-linux');
     }
   });
 
