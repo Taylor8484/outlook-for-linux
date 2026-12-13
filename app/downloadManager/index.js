@@ -107,6 +107,27 @@ function stripDownloadPrefix(title) {
  *
  * Richer UI (in-app downloads list, per-item tray badge) is out of scope.
  */
+// File types download.openWhenDone opens without being asked: documents and
+// media that a viewer displays. Programs, scripts, packages, archives, desktop
+// entries, macro-enabled and legacy Office formats, and HTML or SVG (which run
+// script in a browser from a local file) are left out on purpose.
+const AUTO_OPEN_EXTENSIONS = new Set([
+  ".pdf", ".txt", ".csv", ".md", ".rtf", ".ics",
+  ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+  ".mp3", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mkv",
+]);
+
+/**
+ * Whether a completed download may be opened without the user asking.
+ * @param {string} savePath
+ * @returns {boolean}
+ */
+function isSafeToAutoOpen(savePath) {
+  if (typeof savePath !== "string") return false;
+  return AUTO_OPEN_EXTENSIONS.has(path.extname(savePath).toLowerCase());
+}
+
 class DownloadManager {
   #config;
   #mainAppWindow;
@@ -324,6 +345,14 @@ class DownloadManager {
   #maybeOpenWhenDone(savePath) {
     if (!this.#config?.download?.openWhenDone) return;
     if (!savePath) return;
+    // The page, or whoever sent the mail, chooses what gets downloaded, and
+    // opening a file runs whatever the desktop has registered for its type.
+    // Only document and media types open on their own; anything else stays in
+    // the download folder for the user to open.
+    if (!isSafeToAutoOpen(savePath)) {
+      console.info("[DownloadManager] Not opening this file type automatically");
+      return;
+    }
     Promise.resolve(shell.openPath(savePath))
       .then((result) => {
         if (result) {
@@ -626,3 +655,4 @@ class DownloadManager {
 }
 
 module.exports = DownloadManager;
+module.exports.isSafeToAutoOpen = isSafeToAutoOpen;

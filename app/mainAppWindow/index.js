@@ -69,9 +69,8 @@ const isMac = os.platform() === "darwin";
 // Install the profile-view window-open policy on a webContents (a profile
 // view or one of its descendants). links load into
 // `loadTargetWebContents` — the originating profile view — never the root
-// window, which is a different profile. Profile views previously had no
-// handler at all; see profileWindowOpenPolicy.js for what is deliberately
-// still left on Electron's default and why.
+// window, which is a different profile. See profileWindowOpenPolicy.js for
+// which popups open in the app and which links go to the browser.
 function bindWindowOpenHandler(targetWebContents, loadTargetWebContents, activate) {
   installProfileWindowOpenHandler(targetWebContents, {
     config,
@@ -79,6 +78,10 @@ function bindWindowOpenHandler(targetWebContents, loadTargetWebContents, activat
     activate,
     allowsLoad: (url) => navigationGuard.allowsLoad(url),
     interceptAuthPopup: (url) => interceptProfileAuthPopup(loadTargetWebContents, url),
+    // Only sign-in and app popups open in the app; any other link goes to the
+    // browser, as it does from the root window.
+    isTrustedDestination: (url) => navigationGuard.isTrustedDestination(url),
+    openExternal: (url) => openInBrowser({ url }),
   });
 }
 
