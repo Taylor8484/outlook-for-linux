@@ -29,6 +29,10 @@
 * **develop-outlook:** release 2.2.0 ([#6](https://github.com/Taylor8484/outlook-for-linux/issues/6)) ([fc96f56](https://github.com/Taylor8484/outlook-for-linux/commit/fc96f56c803e1859bca9bb5cf5a82a759fc491a1))
 * merge upstream teams-for-linux v2.35.0 ([#4](https://github.com/Taylor8484/outlook-for-linux/issues/4)) ([12ac1ad](https://github.com/Taylor8484/outlook-for-linux/commit/12ac1adbda9c9ec01389f1c806f524129213f091))
 
+### Thanks
+
+Big thanks to @app/github-actions for contributing to this release.
+
 ## [2.2.0](https://github.com/Taylor8484/outlook-for-linux/compare/v2.1.2...v2.2.0) (2026-12-14)
 
 
