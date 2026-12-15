@@ -295,6 +295,10 @@
 * stop committing .claude/settings.local.json ([#3280](https://github.com/Taylor8484/outlook-for-linux/issues/3280)) ([d635681](https://github.com/Taylor8484/outlook-for-linux/commit/d6356814a8ce361f787e8acd725c757eca688b11))
 * update release artifacts (appdata, lock file, contributors) ([1fa24a2](https://github.com/Taylor8484/outlook-for-linux/commit/1fa24a2340761d29be152d2a78201265d0cb5cdb))
 
+### Thanks
+
+Big thanks to @app/github-actions for contributing to this release.
+
 ## [2.4.0](https://github.com/Taylor8484/outlook-for-linux/compare/v2.3.0...v2.4.0) (2026-12-15)
 
 
