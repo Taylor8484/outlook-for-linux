@@ -292,6 +292,10 @@
 * remove the finished smartcard PIN spike script ([#3200](https://github.com/Taylor8484/outlook-for-linux/issues/3200)) ([e630b24](https://github.com/Taylor8484/outlook-for-linux/commit/e630b2459908e47f31cfe35d21b2b0ae32b8e635))
 * stop committing .claude/settings.local.json ([#3280](https://github.com/Taylor8484/outlook-for-linux/issues/3280)) ([d635681](https://github.com/Taylor8484/outlook-for-linux/commit/d6356814a8ce361f787e8acd725c757eca688b11))
 
+### Thanks
+
+Big thanks to @app/github-actions for contributing to this release.
+
 ## [2.3.0](https://github.com/Taylor8484/outlook-for-linux/compare/v2.2.0...v2.3.0) (2026-12-14)
 
 
