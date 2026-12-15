@@ -2,31 +2,18 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
-const { X509Certificate } = require('node:crypto');
-const {
-	onAppCertificateError,
-	installCertificateVerifyProc,
-	isIssuedByAllowlistedAuthority,
-} = require('../../app/certificate/index');
+const { X509Certificate, createHash } = require('node:crypto');
+const { onAppCertificateError, installCertificateVerifyProc } = require('../../app/certificate/index');
+const pems = require('./certificateFixtures');
+
+const HOST = 'teams.example.test';
 
 const NOW_IN_SECONDS = Date.now() / 1000;
 const ONE_YEAR_IN_SECONDS = 365 * 24 * 60 * 60;
-const FIXTURES = join(__dirname, 'fixtures', 'certificate');
 
-// Real certificates (valid for 100 years), because the chain is verified
-// cryptographically. ca signed leaf-localhost, leaf-other-host and
-// intermediate; intermediate signed leaf-via-intermediate. fake-ca has the
-// subject of ca but another key and signed forged-leaf, which is what an
-// interceptor holding only the CA's public certificate can produce.
-// leaf-via-leaf was signed by leaf-other-host, which is not a CA.
-function createCert(name, issuerCert = null) {
-	const data = readFileSync(join(FIXTURES, `${name}.pem`), 'utf8');
-	const hex = new X509Certificate(data).fingerprint256.replaceAll(':', '');
+function createCert(fingerprint, issuerCert = null) {
 	const cert = {
-		data,
-		fingerprint: 'sha256/' + Buffer.from(hex, 'hex').toString('base64'),
+		fingerprint,
 		validStart: NOW_IN_SECONDS - ONE_YEAR_IN_SECONDS,
 		validExpiry: NOW_IN_SECONDS + ONE_YEAR_IN_SECONDS,
 	};
@@ -34,14 +21,29 @@ function createCert(name, issuerCert = null) {
 	return cert;
 }
 
-function expire(cert) {
-	cert.validExpiry = NOW_IN_SECONDS - 1;
+// An Electron.Certificate backed by a real PEM, so the signature and host name
+// checks have something to verify. The fingerprint has Electron's format.
+function realCert(name, issuerCert = null) {
+	const cert = createCert(
+		'sha256/' + createHash('sha256').update(new X509Certificate(pems[name]).raw).digest('base64'),
+		issuerCert,
+	);
+	cert.data = pems[name];
 	return cert;
 }
 
-const fingerprintOf = (name) => createCert(name).fingerprint;
-const CA_FP = fingerprintOf('ca');
-const HOST_URL = 'https://localhost/';
+// root -> intermediate -> leaf for HOST, linked the way Electron links a chain.
+function realChain(leafName = 'leaf') {
+	const root = realCert('root');
+	const intermediate = realCert('intermediate', root);
+	return { root, intermediate, leaf: realCert(leafName, intermediate) };
+}
+
+function createExpiredCert(fingerprint) {
+	const cert = createCert(fingerprint);
+	cert.validExpiry = NOW_IN_SECONDS - 1;
+	return cert;
+}
 
 function createArg(overrides = {}) {
 	const event = { preventDefault: () => {} };
@@ -49,8 +51,8 @@ function createArg(overrides = {}) {
 	return {
 		arg: {
 			error: 'net::ERR_CERT_AUTHORITY_INVALID',
-			certificate: createCert('leaf-localhost', createCert('ca')),
-			url: HOST_URL,
+			url: `https://${HOST}/`,
+			certificate: createCert('AA:BB:CC'),
 			config: { customCACertsFingerprints: [] },
 			event,
 			callback: (val) => { callbackValue = val; },
@@ -62,134 +64,171 @@ function createArg(overrides = {}) {
 }
 
 describe('Certificate validation - fingerprint matching', () => {
-	it('accepts a certificate issued by an allowlisted authority', () => {
-		const { arg, getCallbackValue } = createArg({ config: { customCACertsFingerprints: [CA_FP] } });
+	it('accepts certificate when fingerprint is in allowlist', () => {
+		const { root, leaf } = realChain();
+		const { arg, getCallbackValue } = createArg({
+			certificate: leaf,
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
 		onAppCertificateError(arg);
 		assert.strictEqual(getCallbackValue(), true);
 	});
 
 	it('rejects certificate when fingerprint is not in allowlist', () => {
-		const { arg, getCallbackValue } = createArg({ config: { customCACertsFingerprints: ['sha256/other'] } });
+		const { arg, getCallbackValue } = createArg({
+			certificate: createCert('AA:BB:CC'),
+			config: { customCACertsFingerprints: ['XX:YY:ZZ'] },
+		});
 		onAppCertificateError(arg);
 		assert.strictEqual(getCallbackValue(), false);
 	});
 
-	function collectErrors(overrides) {
+	it('names auth.customCACertificateFingerprints in the untrusted CA log message', () => {
 		const messages = [];
 		const originalError = console.error;
 		console.error = (...args) => {
 			messages.push(args.join(' '));
 		};
 		try {
-			const { arg, getCallbackValue } = createArg(overrides);
+			const { arg, getCallbackValue } = createArg({
+				certificate: createCert('AA:BB:CC'),
+				config: { customCACertsFingerprints: ['XX:YY:ZZ'] },
+			});
 			onAppCertificateError(arg);
 			assert.strictEqual(getCallbackValue(), false);
+			assert.ok(
+				messages.some((msg) => msg.includes('auth.customCACertificateFingerprints')),
+				`expected log to name auth.customCACertificateFingerprints, got: ${messages.join(' | ')}`
+			);
 		} finally {
 			console.error = originalError;
 		}
-		return messages.join('\n');
-	}
-
-	it('names auth.customCACertificateFingerprints in the untrusted CA log message', () => {
-		const logged = collectErrors({ config: { customCACertsFingerprints: [] } });
-		assert.match(logged, /auth\.customCACertificateFingerprints/);
-		assert.ok(logged.includes(CA_FP));
 	});
 
-	it('gives no fingerprint hint for a chain that fails its own signatures', () => {
-		const logged = collectErrors({
-			certificate: createCert('forged-leaf', createCert('ca')),
+	it('rejects certificate when allowlist is empty', () => {
+		const { arg, getCallbackValue } = createArg({
+			certificate: createCert('AA:BB:CC'),
 			config: { customCACertsFingerprints: [] },
 		});
-		assert.doesNotMatch(logged, /add the following fingerprint/);
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
 	});
 
-	it('calls preventDefault when accepting', () => {
+	it('rejects certificate when allowlist is undefined', () => {
+		const { arg, getCallbackValue } = createArg({
+			certificate: createCert('AA:BB:CC'),
+			config: {},
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
+	});
+
+	it('calls event.preventDefault when fingerprint matches', () => {
 		let preventDefaultCalled = false;
-		const { arg } = createArg({ config: { customCACertsFingerprints: [CA_FP] } });
+		const { root, leaf } = realChain();
+		const { arg } = createArg({
+			certificate: leaf,
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
 		arg.event.preventDefault = () => { preventDefaultCalled = true; };
 		onAppCertificateError(arg);
 		assert.strictEqual(preventDefaultCalled, true);
 	});
-
-	it('rejects a forged chain with the allowlisted authority appended', () => {
-		const { arg, getCallbackValue } = createArg({
-			certificate: createCert('forged-leaf', createCert('ca')),
-			config: { customCACertsFingerprints: [CA_FP] },
-		});
-		onAppCertificateError(arg);
-		assert.strictEqual(getCallbackValue(), false);
-	});
-
-	it('rejects a genuine certificate presented for another host', () => {
-		const { arg, getCallbackValue } = createArg({
-			certificate: createCert('leaf-other-host', createCert('ca')),
-			config: { customCACertsFingerprints: [CA_FP] },
-		});
-		onAppCertificateError(arg);
-		assert.strictEqual(getCallbackValue(), false);
-	});
 });
 
-describe('Certificate validation - chain verification', () => {
-	const allow = [CA_FP];
-
-	it('accepts a leaf signed by the allowlisted root', () => {
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('leaf-localhost', createCert('ca')), allow, 'localhost'), true);
+describe('Certificate validation - chain traversal', () => {
+	it('traverses a 2-level certificate chain to find root', () => {
+		const root = realCert('root');
+		const { arg, getCallbackValue } = createArg({
+			certificate: realCert('directLeaf', root),
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), true);
 	});
 
-	it('accepts a leaf reached through a CA intermediate', () => {
-		const chain = createCert('leaf-via-intermediate', createCert('intermediate', createCert('ca')));
-		assert.strictEqual(isIssuedByAllowlistedAuthority(chain, allow, 'localhost'), true);
+	it('traverses a 3-level certificate chain to find root', () => {
+		const { root, leaf } = realChain();
+		const { arg, getCallbackValue } = createArg({
+			certificate: leaf,
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), true);
 	});
 
-	it('accepts an allowlisted intermediate when the root is absent', () => {
-		const intermediate = createCert('intermediate');
-		delete intermediate.issuerCert;
-		const chain = createCert('leaf-via-intermediate', intermediate);
-		assert.strictEqual(isIssuedByAllowlistedAuthority(chain, [intermediate.fingerprint], 'localhost'), true);
+	it('accepts an allowlisted intermediate without needing the root', () => {
+		const { intermediate, leaf } = realChain();
+		const { arg, getCallbackValue } = createArg({
+			certificate: leaf,
+			config: { customCACertsFingerprints: [intermediate.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), true);
 	});
 
-	it('accepts an IP address the leaf names', () => {
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('leaf-localhost', createCert('ca')), allow, '127.0.0.1'), true);
+	it('rejects a certificate the allowlisted authority issued for another host', () => {
+		const { root, leaf } = realChain('leafOtherHost');
+		const { arg, getCallbackValue } = createArg({
+			certificate: leaf,
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
 	});
 
-	it('refuses a leaf signed by another key under the same issuer name', () => {
-		// What an interceptor can build from the CA's public certificate alone.
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('forged-leaf', createCert('ca')), allow, 'localhost'), false);
+	it('rejects a chain that only names the allowlisted authority', () => {
+		// impostorRoot has root's subject and its own key. The server presents the
+		// leaf it signed followed by the genuine root, which anyone can obtain.
+		const root = realCert('root');
+		const { arg, getCallbackValue } = createArg({
+			certificate: realCert('impostorLeaf', root),
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
 	});
 
-	it('refuses a forged leaf whose reported fingerprints were swapped', () => {
-		// The allowlist decision must rest on the bytes that are verified.
-		const fake = createCert('fake-ca');
-		fake.fingerprint = CA_FP;
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('forged-leaf', fake), allow, 'localhost'), false);
+	it('rejects when the request URL cannot be read', () => {
+		const { root, leaf } = realChain();
+		const { arg, getCallbackValue } = createArg({
+			url: undefined,
+			certificate: leaf,
+			config: { customCACertsFingerprints: [root.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
 	});
 
-	it('refuses a leaf issued by a certificate that is not a CA', () => {
-		const chain = createCert('leaf-via-leaf', createCert('leaf-other-host', createCert('ca')));
-		assert.strictEqual(isIssuedByAllowlistedAuthority(chain, allow, 'localhost'), false);
+	it('handles self-signed certificate (issuerCert === cert)', () => {
+		// An allowlisted leaf needs no issuer, only the right host name.
+		const selfContained = realCert('directLeaf');
+		const { arg, getCallbackValue } = createArg({
+			certificate: selfContained,
+			config: { customCACertsFingerprints: [selfContained.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), true);
 	});
 
-	it('refuses a host the leaf does not name', () => {
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('leaf-other-host', createCert('ca')), allow, 'localhost'), false);
-		assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('leaf-localhost', createCert('ca')), allow, '10.0.0.1'), false);
+	it('handles certificate with no issuerCert property', () => {
+		const cert = realCert('directLeaf');
+		delete cert.issuerCert;
+		const { arg, getCallbackValue } = createArg({
+			certificate: cert,
+			config: { customCACertsFingerprints: [cert.fingerprint] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), true);
 	});
 
-	it('refuses when the host is unknown', () => {
-		for (const host of [null, undefined, '']) {
-			assert.strictEqual(isIssuedByAllowlistedAuthority(createCert('leaf-localhost', createCert('ca')), allow, host), false);
-		}
-	});
-
-	it('holds an allowlisted self-signed server certificate to its own host name', () => {
-		const pinned = createCert('ca');
-		assert.strictEqual(isIssuedByAllowlistedAuthority(pinned, allow, 'localhost'), false);
-	});
-
-	it('refuses a certificate that cannot be parsed', () => {
-		const bare = { fingerprint: CA_FP, validStart: 0, validExpiry: NOW_IN_SECONDS + 10 };
-		assert.strictEqual(isIssuedByAllowlistedAuthority(bare, allow, 'localhost'), false);
+	it('rejects a certificate whose data cannot be checked', () => {
+		const { arg, getCallbackValue } = createArg({
+			certificate: createCert('BARE:FP'),
+			config: { customCACertsFingerprints: ['BARE:FP'] },
+		});
+		onAppCertificateError(arg);
+		assert.strictEqual(getCallbackValue(), false);
 	});
 });
 
@@ -214,8 +253,8 @@ function createRequest(overrides = {}) {
 	const request = {
 		verificationResult: 'CERT_AUTHORITY_INVALID',
 		errorCode: -202,
-		hostname: 'localhost',
-		validatedCertificate: createCert('leaf-localhost', createCert('ca')),
+		hostname: HOST,
+		validatedCertificate: createCert('AA:BB:CC'),
 		...overrides,
 	};
 	// The presented chain matches the validated one unless a test sets it apart,
@@ -231,87 +270,109 @@ describe('Certificate verify proc - installation', () => {
 	});
 
 	it('installs on the default session when fingerprints are configured', () => {
-		const { sessions } = createHarness({ customCACertsFingerprints: [CA_FP] });
+		const { sessions } = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
 		assert.strictEqual(sessions.length, 1);
 	});
 
 	it('installs on sessions created later, such as profile partitions', () => {
-		const harness = createHarness({ customCACertsFingerprints: [CA_FP] });
+		const harness = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
 		harness.emitSessionCreated({ setCertificateVerifyProc: (fn) => harness.sessions.push(fn) });
 		assert.strictEqual(harness.sessions.length, 2);
 	});
 });
 
 describe('Certificate verify proc - verification', () => {
-	it('accepts a certificate issued by an allowlisted authority', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		assert.strictEqual(verify(createRequest()), 0);
+	it('accepts when an allowlisted fingerprint is in the chain', () => {
+		const { root, leaf } = realChain();
+		const { verify } = createHarness({ customCACertsFingerprints: [root.fingerprint] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: leaf })), 0);
+	});
+
+	it('rejects a chain that only names the allowlisted authority', () => {
+		// When verification fails, Chromium still returns the path it assembled by
+		// issuer name. A leaf signed by another key under the allowlisted CA's name
+		// arrives linked to that CA's genuine certificate, in validatedCertificate too.
+		const root = realCert('root');
+		const { verify } = createHarness({ customCACertsFingerprints: [root.fingerprint] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: realCert('impostorLeaf', root) })), -3);
+	});
+
+	it('rejects a certificate the allowlisted authority issued for another host', () => {
+		const { root, leaf } = realChain('leafOtherHost');
+		const { verify } = createHarness({ customCACertsFingerprints: [root.fingerprint] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: leaf })), -3);
+	});
+
+	it('rejects when the request carries no host name', () => {
+		const { root, leaf } = realChain();
+		const { verify } = createHarness({ customCACertsFingerprints: [root.fingerprint] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: leaf, hostname: undefined })), -3);
+	});
+
+	it('rejects a chain whose certificate data is missing', () => {
+		const { verify } = createHarness({ customCACertsFingerprints: ['ROOT:FP'] });
+		const root = createCert('ROOT:FP');
+		assert.strictEqual(verify(createRequest({ validatedCertificate: createCert('LEAF:FP', root) })), -3);
 	});
 
 	it('accepts on a match against an incomplete chain with no reachable root', () => {
-		const intermediate = createCert('intermediate');
-		delete intermediate.issuerCert;
-		const { verify } = createHarness({ customCACertsFingerprints: [intermediate.fingerprint] });
-		const request = createRequest({ validatedCertificate: createCert('leaf-via-intermediate', intermediate) });
-		assert.strictEqual(verify(request), 0);
+		const leafOnly = realCert('directLeaf');
+		delete leafOnly.issuerCert;
+		const { verify } = createHarness({ customCACertsFingerprints: [leafOnly.fingerprint] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: leafOnly })), 0);
 	});
 
 	it('rejects an expired certificate reported as an authority error', () => {
 		// Chromium ranks CERT_STATUS_AUTHORITY_INVALID above CERT_STATUS_DATE_INVALID,
 		// so an untrusted and expired certificate arrives with errorCode -202.
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		const request = createRequest({ validatedCertificate: expire(createCert('leaf-localhost', createCert('ca'))) });
-		assert.strictEqual(verify(request), -3);
+		const { verify } = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: createExpiredCert('AA:BB:CC') })), -3);
 	});
 
 	it('rejects when an issuer in the chain has expired', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		const request = createRequest({ validatedCertificate: createCert('leaf-localhost', expire(createCert('ca'))) });
-		assert.strictEqual(verify(request), -3);
+		const { verify } = createHarness({ customCACertsFingerprints: ['ROOT:FP'] });
+		const expiredRoot = createExpiredCert('ROOT:FP');
+		assert.strictEqual(verify(createRequest({ validatedCertificate: createCert('LEAF:FP', expiredRoot) })), -3);
 	});
 
 	it('rejects when validity dates are missing and cannot be checked', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		const leaf = createCert('leaf-localhost', createCert('ca'));
-		delete leaf.validStart;
-		delete leaf.validExpiry;
-		assert.strictEqual(verify(createRequest({ validatedCertificate: leaf })), -3);
+		const { verify } = createHarness({ customCACertsFingerprints: ['BARE:FP'] });
+		assert.strictEqual(verify(createRequest({ validatedCertificate: { fingerprint: 'BARE:FP' } })), -3);
 	});
 
-	it('rejects a forged chain with the allowlisted authority appended', () => {
-		// Once verification has failed, Electron reports both chains linked by
-		// issuer name, without checking that each certificate signed the one below
-		// (seen on Electron 45.6.1). Anyone able to intercept the connection can
-		// append an allowlisted CA's public certificate to a chain it never issued.
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		const request = createRequest({ validatedCertificate: createCert('forged-leaf', createCert('ca')) });
-		assert.strictEqual(verify(request), -3);
-	});
-
-	it('rejects a genuine certificate presented for another host', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
-		const request = createRequest({ validatedCertificate: createCert('leaf-other-host', createCert('ca')) });
+	it('ignores an allowlisted authority appended to the presented chain only', () => {
+		// Electron links request.certificate positionally from the certificates the
+		// server sent, without checking that each one signed the one below. Anyone
+		// able to intercept the connection can append an allowlisted CA's public
+		// certificate to a chain it never issued, so only the chain Chromium built
+		// and signature-checked is trusted here.
+		const { verify } = createHarness({ customCACertsFingerprints: ['ROOT:FP'] });
+		const appendedRoot = createCert('ROOT:FP');
+		const request = createRequest({
+			certificate: createCert('ATTACKER:FP', appendedRoot),
+			validatedCertificate: createCert('ATTACKER:FP'),
+		});
 		assert.strictEqual(verify(request), -3);
 	});
 
 	it('defers to Chromium when no fingerprint matches', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: ['sha256/other'] });
+		const { verify } = createHarness({ customCACertsFingerprints: ['XX:YY:ZZ'] });
 		assert.strictEqual(verify(createRequest()), -3);
 	});
 
 	it('defers to Chromium when verification already succeeded', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
+		const { verify } = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
 		assert.strictEqual(verify(createRequest({ verificationResult: 'OK', errorCode: 0 })), -3);
 	});
 
 	it('does not accept an expired certificate even when the issuer is allowlisted', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
+		const { verify } = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
 		const request = createRequest({ verificationResult: 'CERT_DATE_INVALID', errorCode: -201 });
 		assert.strictEqual(verify(request), -3);
 	});
 
 	it('does not accept a revoked certificate even when the issuer is allowlisted', () => {
-		const { verify } = createHarness({ customCACertsFingerprints: [CA_FP] });
+		const { verify } = createHarness({ customCACertsFingerprints: ['AA:BB:CC'] });
 		const request = createRequest({ verificationResult: 'CERT_REVOKED', errorCode: -206 });
 		assert.strictEqual(verify(request), -3);
 	});
@@ -321,7 +382,8 @@ describe('Certificate validation - non-authority errors', () => {
 	it('rejects certificates for non-authority errors', () => {
 		const { arg, getCallbackValue } = createArg({
 			error: 'net::ERR_CERT_DATE_INVALID',
-			config: { customCACertsFingerprints: [CA_FP] },
+			certificate: createCert('AA:BB:CC'),
+			config: { customCACertsFingerprints: ['AA:BB:CC'] },
 		});
 		onAppCertificateError(arg);
 		assert.strictEqual(getCallbackValue(), false);

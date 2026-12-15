@@ -6,7 +6,7 @@
 // strict (GHSA-58j7-22f8-6xqp; enforced by tests/unit/preloadIpcLeak.test.js).
 //
 // Every module this file loads, directly or not, must be strict as well,
-// whether or not it touches ipcRenderer (tests/unit/preloadModules.test.js).
+// whether or not it touches ipcRenderer (tests/unit/preloadStrictMode.test.js).
 
 const { ipcRenderer } = require("electron");
 
