@@ -25,12 +25,19 @@ function ensureIpcHandlers() {
   });
 }
 
-exports.loginService = function loginService(parentWindow, callback) {
+/**
+ * Show the login dialog for an HTTP authentication challenge.
+ * @param {Electron.BrowserWindow} parentWindow
+ * @param {(username?: string, password?: string) => void} callback
+ * @param {string} [host] - the server that is asking, shown in the dialog so
+ *   the user can see where the credentials will go
+ */
+exports.loginService = function loginService(parentWindow, callback, host = "") {
   ensureIpcHandlers();
 
   let win = new BrowserWindow({
     width: 363,
-    height: 124,
+    height: 156,
     modal: true,
     frame: false,
     parent: parentWindow,
@@ -55,6 +62,21 @@ exports.loginService = function loginService(parentWindow, callback) {
     win = null;
   });
 
+  // Set on dom-ready rather than passed as a query string, which keeps a window
+  // from showing on Wayland (see webauthn/touchPrompt.js).
+  if (host) {
+    win.webContents.once("dom-ready", () => {
+      win.webContents
+        .executeJavaScript(
+          `document.getElementById("host").textContent = ${JSON.stringify(String(host))};
+           document.getElementById("host-line").hidden = false;`,
+        )
+        .catch(() => {
+          // The dialog can be closed while the script is still pending.
+        });
+    });
+  }
+
   win.loadURL(`file://${__dirname}/login.html`);
 };
 
@@ -65,8 +87,10 @@ exports.loginService = function loginService(parentWindow, callback) {
  * A proxy challenge is always answered: the proxy sits in front of every
  * request. Any other challenge must come over HTTPS, so the credential never
  * travels in cleartext, and from one of `hosts` when that list is set. Any
- * request the page makes can raise a challenge (an image is enough), so
- * without the list every HTTPS server the page reaches is answered.
+ * frame in the page can raise a challenge (an image cannot: Chromium does not
+ * ask for credentials on a cross-origin subresource), so without the list the
+ * handler answers the page's own challenges automatically and asks the user,
+ * naming the server, for one raised by a frame inside the page.
  *
  * @param {{ url?: string }} details - Electron's authenticationResponseDetails
  * @param {{ isProxy?: boolean, host?: string }} authInfo
@@ -124,6 +148,7 @@ exports.handleLoginDialogTry = function handleLoginDialogTry(
   if (hosts?.length === 0) {
     console.warn("[SSO] auth.basic.hosts has no usable entries, so no server will be sent the basic auth credentials");
   }
+  let warnedUnlistedSubframe = false;
   window.webContents.on("login", (event, details, authInfo, callback) => {
     event.preventDefault();
     if (!isExpectedChallenge(details, authInfo, hosts)) {
@@ -138,7 +163,17 @@ exports.handleLoginDialogTry = function handleLoginDialogTry(
     const isFirstLoginTry = !firstLoginTryByWebContents.has(wc);
     if (isFirstLoginTry) {
       firstLoginTryByWebContents.set(wc, true);
-      if (ssoBasicAuthUser && ssoBasicAuthPasswordCommand) {
+      // Without auth.basic.hosts nothing says which servers the configured
+      // credential is for, and a frame inside the page (an add-in, embedded
+      // content) can raise a challenge from any HTTPS server. Such a challenge
+      // is not answered silently: the dialog names the server and the user
+      // decides. A challenge for the page itself keeps the automatic answer.
+      const unlistedSubframe = hosts === null && details?.isMainFrame === false && !authInfo?.isProxy;
+      if (unlistedSubframe && ssoBasicAuthUser && ssoBasicAuthPasswordCommand && !warnedUnlistedSubframe) {
+        warnedUnlistedSubframe = true;
+        console.warn("[SSO] A frame inside the page asked for HTTP authentication; set auth.basic.hosts to answer it automatically");
+      }
+      if (ssoBasicAuthUser && ssoBasicAuthPasswordCommand && !unlistedSubframe) {
         console.debug('[SSO] Retrieving password using configured command');
         try {
           // Command comes from user's own config file - shell features (pipes, expansion) are expected
@@ -151,7 +186,8 @@ exports.handleLoginDialogTry = function handleLoginDialogTry(
         }
       } else {
         console.debug("Using dialogue window.");
-        this.loginService(window, callback);
+        // A proxy's own host is not the page's concern; name it all the same.
+        this.loginService(window, callback, String(authInfo?.host ?? ""));
       }
     } else {
       // Auth failed after we already closed the login browser window — relaunch.

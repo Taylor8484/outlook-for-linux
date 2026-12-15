@@ -114,6 +114,37 @@ describe('handleLoginDialogTry', () => {
 		assert.deepStrictEqual(answered, [['alice', 's3cr3t']]);
 	});
 
+	it('asks the user, naming the server, when a frame raises a challenge and no hosts are listed', (t) => {
+		t.mock.method(console, 'warn', () => {});
+		t.mock.method(console, 'debug', () => {});
+		const shown = [];
+		t.mock.method(login, 'loginService', (_window, _callback, host) => shown.push(host));
+		const window = { webContents: new EventEmitter() };
+		login.handleLoginDialogTry(window, 'alice', 'printf s3cr3t', undefined);
+
+		const answers = [];
+		window.webContents.emit('login', { preventDefault() {} }, { url: 'https://frame.example/x', isMainFrame: false }, { isProxy: false, host: 'frame.example' }, (...args) => answers.push(args));
+		assert.deepStrictEqual(answers, [], 'the configured credential must not be sent');
+		assert.deepStrictEqual(shown, ['frame.example']);
+	});
+
+	it('still answers the page\'s own challenge, a listed frame and a proxy automatically', (t) => {
+		t.mock.method(console, 'warn', () => {});
+		t.mock.method(console, 'debug', () => {});
+		const cases = [
+			[undefined, { url: 'https://adfs.corp.example/', isMainFrame: true }, { isProxy: false, host: 'adfs.corp.example' }],
+			[['adfs.corp.example'], { url: 'https://adfs.corp.example/', isMainFrame: false }, { isProxy: false, host: 'adfs.corp.example' }],
+			[undefined, { url: 'https://frame.example/', isMainFrame: false }, { isProxy: true, host: 'proxy.corp.example' }],
+		];
+		for (const [hosts, details, authInfo] of cases) {
+			const window = { webContents: new EventEmitter() };
+			login.handleLoginDialogTry(window, 'alice', 'printf s3cr3t', hosts);
+			const answers = [];
+			window.webContents.emit('login', { preventDefault() {} }, details, authInfo, (...args) => answers.push(args));
+			assert.deepStrictEqual(answers, [['alice', 's3cr3t']], JSON.stringify(details));
+		}
+	});
+
 	function fire(webContents, url, host) {
 		const answers = [];
 		let prevented = false;

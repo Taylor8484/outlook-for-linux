@@ -16,6 +16,7 @@
 // ceremony relayed out of a login iframe is not blocked here after the main
 // process would have allowed it (#2931).
 const { buildAllowedOrigins } = require("../../webauthn/originAllowlist");
+const { addNativeListener } = require("../../helpers/nativeListener");
 const { NATIVE_ARG, NO_BACKEND_ARG } =require("../../webauthn/backendStatus");
 
 let neutralized = false;
@@ -180,7 +181,12 @@ function init(config, ipcRenderer) {
   // frames (no ipcRenderer) and the main process (needs IPC).
   const ALLOWED_RELAY_ORIGINS = buildAllowedOrigins(config?.auth?.webauthn?.extraOrigins);
 
-  window.addEventListener("message", async (event) => {
+  // Registered through the native listener and limited to the browser's own
+  // events: page script shares this world, so it could otherwise call the
+  // handler with an event object of its own making. The main process checks
+  // the reported origin against the real frame tree as well.
+  addNativeListener(window, "message", async (event) => {
+    if (!event.isTrusted) return;
     if (event.data?.type !== "webauthn-request") return;
     if (!ALLOWED_RELAY_ORIGINS.has(event.origin)) {
       console.warn("[WEBAUTHN] Blocked relay: origin not allowed. If this is your federated IdP sign-in page, add it to auth.webauthn.extraOrigins.");
@@ -193,10 +199,9 @@ function init(config, ipcRenderer) {
     }
     console.info("[WEBAUTHN] Relaying subframe request", { channel });
     try {
-      // event.origin is set by the browser, not by the frame, so it is the one
-      // trustworthy record of which origin the ceremony belongs to. The main
-      // process signs it instead of our own (outer) origin, and re-checks it
-      // against the allowlist. See #2828.
+      // event.origin is set by the browser, not by the frame. The main process
+      // signs it instead of our own (outer) origin, after checking it against
+      // the allowlist and against the frames this page really has. See #2828.
       const result = await ipcRenderer.invoke(channel, { ...data, frameOrigin: event.origin });
       if (result.success) {
         event.source.postMessage({ type: "webauthn-response", id, result: result.data }, event.origin);

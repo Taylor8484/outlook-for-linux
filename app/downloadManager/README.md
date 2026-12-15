@@ -74,7 +74,7 @@ been created by the main window.
 | `download.showTitlePrefix` | `boolean` | `true` | Also prefix the window title with `[N%]` (or `[downloading]`). Set to `false` on KDE / Ubuntu where the JobView / LauncherEntry already shows progress and the title churn is redundant. |
 | `download.saveDirectory` | `string` | `""` | Absolute path to always save allowed downloads into, without prompting. Empty string uses the OS default download directory. Ignored when `alwaysAskWhereToSave` is `true`. |
 | `download.alwaysAskWhereToSave` | `boolean` | `false` | Show Electron's native Save As dialog for every download. Takes precedence over `saveDirectory`. |
-| `download.openWhenDone` | `boolean` | `false` | Open each completed download in the OS default handler via `shell.openPath` (the same as double-clicking it in a file manager). |
+| `download.openWhenDone` | `boolean` | `false` | Open each completed download in the OS default handler via `shell.openPath` (the same as double-clicking it in a file manager). Only documents and media open on their own (`AUTO_OPEN_EXTENSIONS` in `index.js`); programs, scripts, packages, archives, desktop entries, HTML, SVG and macro-enabled or legacy Office files stay in the download folder. |
 
 Add this to `~/.config/outlook-for-linux/config.json` to turn the feature on:
 

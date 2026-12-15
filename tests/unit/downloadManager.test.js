@@ -932,6 +932,28 @@ describe('DownloadManager', () => {
 		assert.deepStrictEqual(openPathCalls, [[savePath]]);
 	});
 
+	it('leaves programs, scripts and other active file types unopened with openWhenDone', async () => {
+		const DownloadManager = require(downloadManagerPath);
+		const manager = new DownloadManager(enabledConfig({ download: { openWhenDone: true } }));
+		const fakeSession = makeFakeSession();
+		manager.initialize(fakeSession);
+
+		for (const name of ['invoice.desktop', 'setup.exe', 'tool.jar', 'pkg.deb', 'run.sh', 'page.html', 'pic.svg', 'macro.docm', 'old.doc', 'bundle.zip', 'noextension', 'report.pdf.sh']) {
+			const item = makeFakeDownloadItem(name, `/home/user/Downloads/${name}`, { totalBytes: 100 });
+			fakeSession.emit('will-download', {}, item);
+			item.emit('done', {}, 'completed');
+		}
+
+		await Promise.resolve();
+		assert.deepStrictEqual(openPathCalls, []);
+	});
+
+	it('decides by the final extension, whatever its case', () => {
+		const { isSafeToAutoOpen } = require(downloadManagerPath);
+		for (const name of ['a.PDF', 'b.docx', 'c.Jpeg', '/x/y.z/notes.txt']) assert.strictEqual(isSafeToAutoOpen(name), true, name);
+		for (const name of ['a.pdf.exe', 'pdf', '.desktop', '', null, undefined, 42]) assert.strictEqual(isSafeToAutoOpen(name), false, String(name));
+	});
+
 	it('does not open the file when openWhenDone is false (default)', async () => {
 		const DownloadManager = require(downloadManagerPath);
 		const manager = new DownloadManager(enabledConfig());
